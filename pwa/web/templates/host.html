@@ -38,7 +38,7 @@
       <input id="display_name" name="display_name" value="{{ host.display_name or '' }}">
       <p class="help">Shown on dashboards.{% if host.site %} Leave empty to use the name from the Lookup Service: “{{ host.site }}”.{% endif %}</p></div>
     <div class="field"><label for="display_url">Link for this host</label>
-      <input id="display_url" name="display_url" value="{{ host.display_url or '' }}" placeholder="https://{{ host.hostname }}/toolkit/"></div>
+      <input id="display_url" name="display_url" value="{{ host.display_url or '' }}" placeholder="{{ host.default_display_url or 'none (this ' ~ host.bundle ~ ' has no web page)' }}"></div>
     <div class="field check"><label><input type="checkbox" name="no_agent" {% if host.no_agent %}checked{% endif %}> This host does not read its configuration from here (no agent)</label>
       <p class="help">Other hosts still test to it; it is not expected to start tests itself.</p></div>
     <div class="field"><label>Extra archives for tests this host runs</label>
