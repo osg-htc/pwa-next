@@ -71,7 +71,8 @@ class Builder:
     # -- pieces -------------------------------------------------------------
 
     def address(self, host):
-        meta = {"display-url": host.display_url or "https://%s/toolkit/" % host.hostname}
+        url = host.display_url or host.default_display_url
+        meta = {"display-url": url} if url else {}
         if host.shown_name:
             meta = dict({"display-name": host.shown_name}, **meta)
         entry = {"address": host.hostname, "host": host.hostname, "_meta": meta}

@@ -146,7 +146,7 @@ class Host(Base):
     hostname = Column(String(255), unique=True, nullable=False)
     display_name = Column(String(255))         # set by a person; overrides `site`
     site = Column(String(255))                 # site name from the Lookup Service
-    display_url = Column(String(500))          # NULL = https://<hostname>/toolkit/
+    display_url = Column(String(500))          # NULL = default_display_url
     source = Column(String(16), default="manual", nullable=False)   # "lookup" | "manual"
     communities = Column(JSON, default=list)   # from the Lookup Service
     capabilities = Column(JSON, default=list)  # pScheduler test types the host offers
@@ -170,6 +170,20 @@ class Host(Base):
     @property
     def shown_name(self):
         return self.display_name or self.site or ""
+
+    @property
+    def bundle(self):
+        """perfSONAR bundle from the Lookup Service (perfsonar-toolkit, perfsonar-testpoint, ...), or None."""
+        return (self.info or {}).get("pshost-bundle") or None
+
+    @property
+    def default_display_url(self):
+        """The link published for a host without display_url: the toolkit's web page, which only the
+        perfsonar-toolkit bundle has. Testpoints and other bundles answer 404 there, so they get none.
+        Hosts whose bundle is unknown keep the toolkit link (most registered hosts are toolkits)."""
+        if self.bundle and self.bundle != "perfsonar-toolkit":
+            return None
+        return "https://%s/toolkit/" % self.hostname
 
 
 class HostGroup(Base):
