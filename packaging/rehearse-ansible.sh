@@ -21,7 +21,8 @@ check() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1 (expecte
 
 echo "=== prepare the container (ansible-core, the RPM, the playbook laid out as in the site repository)"
 inside dnf -y -q install epel-release >/dev/null
-inside dnf -y -q install ansible-core procps-ng cronie httpd-tools >/dev/null
+# mod_ssl: at the site package.yaml installs it for WebServers, and the playbook edits ssl.conf
+inside dnf -y -q install ansible-core procps-ng cronie httpd-tools mod_ssl >/dev/null
 podman cp "$rpm" $name:/root/pwa-next.rpm
 inside dnf -y -q install /root/pwa-next.rpm >/dev/null
 inside mkdir -p /root/ansible/playbooks /root/ansible/configs/pwa
@@ -30,7 +31,7 @@ for f in "$here"/deploy/ansible/configs/pwa/*; do
     podman cp "$f" $name:/root/ansible/configs/pwa/
 done
 # Settings arrive as inventory host variables, as they will at the site.
-inside bash -c 'printf "[PWANext]\nlocalhost ansible_connection=local pwa_public_name=localhost pwa_admins=tester pwa_branding=wlcg\n" > /root/ansible/inventory'
+inside bash -c 'printf "[PWANext]\nlocalhost ansible_connection=local pwa_public_name=localhost pwa_admins=tester pwa_branding=wlcg-test\n" > /root/ansible/inventory'
 play() { inside bash -c "cd /root/ansible/playbooks && ansible-playbook -i ../inventory pwa.yaml $* 2>&1"; }
 
 echo "=== first run: must stop and ask for the sign-in file"
@@ -60,7 +61,7 @@ check "published index, no login" "200" "$(code https://localhost/pub/config)"
 check "published index over plain HTTP" "200" "$(code http://localhost/pub/config)"
 check "application refuses anonymous visitors" "401" "$(code https://localhost/)"
 check "signed-in overview" "200" "$(code -u tester:testpw https://localhost/)"
-if ls "$here"/deploy/ansible/configs/pwa/branding-wlcg-logo.* >/dev/null 2>&1; then
+if ls "$here"/deploy/ansible/configs/pwa/branding-wlcg-test-logo.* >/dev/null 2>&1; then
     check "the branding's logo is served" "200" "$(code -u tester:testpw https://localhost/branding/logo)"
 fi
 check "comes up with the WLCG branding" "1" "$(inside curl -k -s -u tester:testpw https://localhost/ | grep -c '<title>Overview · WLCG perfSONAR Configuration (test)</title>')"
@@ -74,7 +75,11 @@ check "refresh service succeeded" "success" "$(inside systemctl show -p Result -
 hosts=$(inside runuser -u postgres -- psql -At -d pwa -c 'select count(*) from hosts')
 echo "      hosts in the inventory: $hosts"
 check "inventory was filled" "yes" "$([ "$hosts" -gt 500 ] && echo yes || echo no)"
-check "a per-host feed was published" "200" "$(code "https://localhost/pub/auto/$(inside runuser -u postgres -- psql -At -d pwa -c 'select hostname from hosts order by hostname limit 1')")"
+first=$(inside runuser -u postgres -- psql -At -d pwa -c 'select hostname from hosts order by hostname limit 1')
+check "a per-host feed was published" "200" "$(code "https://localhost/pub/auto/$first")"
+# the old PWA also answered with a trailing slash, and some remotes are written that way
+check "per-host feed with a trailing slash" "200" "$(code "https://localhost/pub/auto/$first/?format=psconfig")"
+check "no feed below a host name" "404" "$(code "https://localhost/pub/auto/$first/x")"
 
 echo "=== the site registries (WLCG CRIC, GOCDB, OSG Topology), run once as the service would"
 check "site registry timer is running and enabled" "active enabled" "$(inside systemctl is-active pwa-site-sync.timer) $(inside systemctl is-enabled pwa-site-sync.timer)"
