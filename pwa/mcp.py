@@ -326,7 +326,7 @@ def t_list_meshes(ctx):
     rows = []
     for mesh in ctx.s.query(m.Mesh).order_by(m.Mesh.slug):
         x = summary.get(mesh.id)
-        rows.append({"mesh": mesh.slug, "name": mesh.name, "tasks": len(mesh.tasks),
+        rows.append({"mesh": mesh.slug, "name": mesh.name, "dashboard": mesh.dashboard_name, "tasks": len(mesh.tasks),
                      "enabled_tasks": sum(1 for t in mesh.tasks if t.enabled),
                      "hosts": x["hosts"] if x else 0, "measured_pairs": x["measurements"] if x else 0})
     return {"meshes": rows}
@@ -336,7 +336,8 @@ def t_mesh_info(ctx, mesh):
     mesh = _mesh(ctx.s, mesh)
     mem = services.Membership(ctx.s)
     problems, held = publish.mesh_status(ctx.s, mesh)
-    return {"mesh": mesh.slug, "name": mesh.name, "description": getattr(mesh, "description", None),
+    return {"mesh": mesh.slug, "name": mesh.name, "dashboard": mesh.dashboard_name,
+            "description": getattr(mesh, "description", None),
             "published_at": "%s/config/%s" % (ctx.cfg["PUBLIC_URL"].rstrip("/"), mesh.slug),
             "archives": [a.name for a in mesh.archives],
             "tasks": [_task_row(t, mem) for t in mesh.tasks],

@@ -177,3 +177,16 @@ def test_help_points_to_the_issue_tracker(app, as_user):
     assert 'id="bugs"' in page and 'href="https://github.com/osg-htc/pwa-next/issues"' in page
     assert "/issues/new/choose" in page and "SECURITY.md" in page
     assert 'href="/help#bugs"' in as_user("alice").get("/meshes").data.decode()
+
+
+def test_mesh_dashboard_name_is_published(app, as_user, db):
+    b = as_user("admin")
+    url = "/meshes/%d" % app.ids["mesh"]
+    form = {"name": "Demo mesh", "slug": "demo", "archives": app.ids["archive"]}
+    assert b.post(url, dict(form, dashboard=" DEMO ")).status_code == 302
+    expected = {"display-task-name": "Demo throughput", "display-task-group": ["DEMO"]}
+    assert published(app, "config/demo")["tasks"]["Demo throughput"]["reference"] == expected
+    assert published(app, "auto/a.example.org")["tasks"]["Demo throughput"]["reference"] == expected
+    assert b'value="DEMO"' in b.get(url).data
+    b.post(url, dict(form, dashboard=""))                                   # empty: back to the mesh name
+    assert published(app, "config/demo")["tasks"]["Demo throughput"]["reference"]["display-task-group"] == ["Demo mesh"]

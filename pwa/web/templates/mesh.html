@@ -41,8 +41,9 @@
   <h2>Name, address and archives</h2>
   <form method="post" class="form">{{ csrf_field() }}
     <fieldset {% if not can_edit %}disabled{% endif %}>
-    <div class="field"><label for="name">Name</label><input id="name" name="name" value="{{ mesh.name }}" required>
-      <p class="help">Also the dashboard name for this mesh's results.</p></div>
+    <div class="field"><label for="name">Name</label><input id="name" name="name" value="{{ mesh.name }}" required></div>
+    <div class="field"><label for="dashboard">Dashboard</label><input id="dashboard" name="dashboard" value="{{ mesh.dashboard or "" }}" placeholder="{{ mesh.name }}">
+      <p class="help">The dashboard that shows this mesh's results (MaDDash and other Grafana dashboards built from the published configuration). Empty = the mesh name. Meshes with the same dashboard name share one dashboard.</p></div>
     <div class="field"><label for="slug">Address</label>
       <span class="prefix">{{ public_url }}/config/</span><input id="slug" name="slug" class="short" value="{{ mesh.slug }}" required>
       <p class="help">Changing this breaks every toolkit that reads the old address.</p></div>

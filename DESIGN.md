@@ -107,7 +107,7 @@ A person can have several logins (CILogon issues a different identifier per iden
 - **Reports**: per mesh (hosts, measurements, runs a day, throughput test hours), the busiest hosts by share of the day spent in exclusive throughput tests, host pairs measured more than once by the same kind of test, hosts that do not advertise a task's test type, perfSONAR versions in use, hosts gone quiet per mesh, and a lookup of everything tested between two hosts.
 - **Single-host test types** (DNS, HTTP and others) are published as pSConfig `list` groups, so each host runs them on its own; test types that are not addressed by host (SNMP, disk-to-disk) cannot be put in a task.
 - **Branding**: service administrators set the name, tagline, logo, colours, About text, contact and footer links on a Branding page; stored in the database, so no redeploy. Scripted deployments can set the same from a JSON file with `pwa branding set FILE [--logo IMAGE]` (example: `docs/examples/branding-wlcg.json`). Without an uploaded logo the pwa-next icon is shown. A Help page explains the concepts and common jobs. Inputs are validated (colours, link schemes, real image files), and the logo is served with a restrictive Content-Security-Policy so an SVG cannot run scripts.
-- **Dashboard metadata**: every task carries `reference.display-task-name` and `display-task-group`, which the 5.x Grafana agent reads (PWA issue #229).
+- **Dashboard metadata**: every task carries `reference.display-task-name` and `display-task-group`, which the 5.x Grafana agent reads (PWA issue #229). `display-task-group` is the mesh's dashboard name: the optional per-mesh "Dashboard" field, or else the mesh name. Meshes with the same dashboard name share one dashboard.
 
 ## Evidence so far
 

@@ -140,7 +140,7 @@ class Builder:
             if self.reference:
                 # What the 5.x Grafana agent reads to name grids and dashboards.
                 entry["reference"] = {"display-task-name": task.name,
-                                      "display-task-group": [task.mesh.name]}
+                                      "display-task-group": [task.mesh.dashboard_name]}
             out_tasks[key] = entry
 
         return {"archives": archives, "addresses": addresses, "groups": groups, "tests": tests,
@@ -241,7 +241,7 @@ class Builder:
                                             "b-addresses": [{"name": x} for x in partners]}
                 entry = json.loads(json.dumps(template["tasks"][keys[0]]))
                 entry["group"] = skey
-                meshes = [dict(keyed)[k].mesh.name for k in keys]
+                meshes = list(dict.fromkeys(dict(keyed)[k].mesh.dashboard_name for k in keys))
                 entry["_meta"] = {"display-name": first.name, "merged-from": list(keys)}
                 if self.reference:
                     entry["reference"] = {"display-task-name": first.name, "display-task-group": meshes}

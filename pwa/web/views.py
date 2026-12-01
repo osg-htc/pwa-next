@@ -882,6 +882,7 @@ def _apply_mesh_form(mesh):
     form, errors = request.form, []
     mesh.name = (form.get("name") or "").strip()
     mesh.description = (form.get("description") or "").strip()
+    mesh.dashboard = (form.get("dashboard") or "").strip()
     slug = (form.get("slug") or "").strip() or _slug(mesh.name)
     if not mesh.name:
         errors.append("Give the mesh a name.")
@@ -898,7 +899,7 @@ def _apply_mesh_form(mesh):
 @ui.route("/meshes/new", methods=["GET", "POST"])
 def mesh_new():
     need("create", "mesh")
-    mesh = m.Mesh(name="", slug="", description="")
+    mesh = m.Mesh(name="", slug="", description="", dashboard="")
     if request.method == "POST":
         with g.db.no_autoflush:
             errors = _apply_mesh_form(mesh)

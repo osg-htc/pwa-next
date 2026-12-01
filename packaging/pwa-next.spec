@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.4
+Version:        0.2.5
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,14 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Tue Dec 01 2026 Shawn McKee - 0.2.5-1
+- Meshes: an optional dashboard name, published as each task's
+  reference.display-task-group (empty = the mesh name, as before). Meshes
+  with the same dashboard name share one Grafana/MaDDash dashboard. Schema
+  migration 0003 adds the column on the next `pwa init-db`.
+- Apache: /pub/config/<slug>/ and /pub/auto/<host>/ (trailing slash) are
+  served like the old PWA did.
+
 * Thu Nov 26 2026 Shawn McKee - 0.2.4-1
 - Database schema migrations (Alembic, python3-alembic from AppStream); a
   database from 0.2.3 or older is upgraded on the next `pwa init-db`.

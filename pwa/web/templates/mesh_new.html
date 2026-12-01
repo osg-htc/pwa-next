@@ -10,6 +10,8 @@
   <div class="field"><label for="slug">Address</label>
     <span class="prefix">{{ public_url }}/config/</span><input id="slug" name="slug" class="short" value="{{ form.get('slug', '') }}" placeholder="made from the name">
     <p class="help">Toolkits fetch the mesh from this address, so choose it once and keep it.</p></div>
+  <div class="field"><label for="dashboard">Dashboard</label><input id="dashboard" name="dashboard" value="{{ form.get('dashboard', '') }}" placeholder="the mesh name">
+    <p class="help">The dashboard that shows this mesh's results. Empty = the mesh name.</p></div>
   <div class="field"><label for="description">Notes</label><textarea id="description" name="description" rows="2">{{ form.get('description', '') }}</textarea></div>
   <div class="field"><label>Send results to</label>
     {% for a in archives %}<label class="option"><input type="checkbox" name="archives" value="{{ a.id }}" {% if archives|length == 1 %}checked{% endif %}> {{ a.name }} <span class="quiet">{{ a.archiver }}</span></label>{% else %}<p class="quiet">No archives defined yet.</p>{% endfor %}</div>
