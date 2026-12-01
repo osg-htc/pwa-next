@@ -89,6 +89,11 @@ exit 0
   migration 0003 adds the column on the next `pwa init-db`.
 - Apache: /pub/config/<slug>/ and /pub/auto/<host>/ (trailing slash) are
   served like the old PWA did.
+- Published host links: only perfsonar-toolkit hosts (or hosts whose Lookup
+  Service bundle is unknown) get the default https://<host>/toolkit/
+  display-url; testpoints and other bundles get none, since that page would
+  404 for them. A link set by a person still wins. On upgrade this rewrites
+  every published file that lists such a host.
 
 * Thu Nov 26 2026 Shawn McKee - 0.2.4-1
 - Database schema migrations (Alembic, python3-alembic from AppStream); a
