@@ -54,6 +54,7 @@ def test_read_tools(app):
     mesh = call(srv, "mesh_info", mesh="demo")["structuredContent"]
     assert mesh["tasks"][0]["hosts"] == 2 and mesh["archives"] == ["Central"]
     assert call(srv, "mesh_info", mesh="Demo mesh")["structuredContent"]["mesh"] == "demo"
+    assert mesh["dashboard"] == "Demo mesh"                       # no dashboard name set: the mesh name
     g = call(srv, "group_info", group="throughput hosts")["structuredContent"]
     assert [x["hostname"] for x in g["hosts"]] == ["a.example.org", "b.example.org"]
     t = call(srv, "test_info", test="Six-hour throughput")["structuredContent"]

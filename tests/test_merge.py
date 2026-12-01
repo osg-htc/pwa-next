@@ -95,3 +95,13 @@ def test_published_files_follow_the_setting(app, db, tmp_path):
     publish.publish_all(db, str(tmp_path / "on"), "https://ps.example.org/pub", merge=("trace",))
     with open(tmp_path / "on" / "auto" / "b.example.org", encoding="utf-8") as f:
         assert any("[shared" in k for k in json.load(f)["tasks"])
+
+
+def test_a_shared_task_names_a_shared_dashboard_once(app, db):
+    _two_meshes_tracing_the_same_pairs(db)
+    for mesh in db.query(m.Mesh).filter(m.Mesh.slug.in_(["x", "y"])):
+        mesh.dashboard = "Experiments"
+    db.commit()
+    _, merged = feeds(db, merge=("trace",))
+    shared = [t for k, t in merged["b.example.org"]["tasks"].items() if "[shared" in k]
+    assert len(shared) == 1 and shared[0]["reference"]["display-task-group"] == ["Experiments"]

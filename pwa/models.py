@@ -271,6 +271,9 @@ class Mesh(Base):
     slug = Column(String(120), unique=True, nullable=False)    # /pub/config/<slug>
     name = Column(String(255), nullable=False)
     description = Column(Text, default="")
+    # Dashboard that shows this mesh's results (published as reference.display-task-group, which the
+    # 5.x Grafana agent turns into a dashboard). Empty = the mesh name. Meshes may share one.
+    dashboard = Column(String(255), default="")
     legacy_id = Column(String(32), index=True)
     created = Column(DateTime, default=now)
     updated = Column(DateTime, default=now, onupdate=now)
@@ -283,6 +286,11 @@ class Mesh(Base):
     @property
     def label(self):
         return self.name
+
+    @property
+    def dashboard_name(self):
+        """What toolkits and Grafana agents see as this mesh's dashboard."""
+        return (self.dashboard or "").strip() or self.name
 
 
 class MeshTask(Base):
