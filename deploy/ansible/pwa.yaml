@@ -27,6 +27,11 @@
   #   pwa_shadow_of    production PWA to compare against every night (empty = none)
   #   pwa_registry_ca  CA file in configs/pwa trusted by `pwa site-sync` (default registry-ca.pem, CERN
   #                    Root CA 2, which WLCG CRIC's chain ends at; empty = system trust only)
+  #   pwa_certbot_names  names for this host's own Let's Encrypt certificate (certbot, webroot); the
+  #                    first is the certificate's name. Set it only once every name points at this host,
+  #                    because Let's Encrypt checks each one over HTTP (empty = none: the certificate
+  #                    comes from the site's certificate directory as usual)
+  #   pwa_site_name    service name when the branding gives none (default "pSConfig Web Admin")
   #   pwa_branding     name of a branding in configs/pwa: branding-<name>.json, and optionally a logo
   #                    branding-<name>-logo.svg or .png (empty = the pwa-next defaults). Applied only
   #                    when those files change, so edits made on the Branding page are kept until then.
@@ -37,7 +42,9 @@
       pwa_admins: "{{ pwa_admins | default('') }}"
       pwa_shadow_of: "{{ pwa_shadow_of | default('') }}"
       pwa_branding: "{{ pwa_branding | default('') }}"
+      pwa_site_name: "{{ pwa_site_name | default('pSConfig Web Admin') }}"
       pwa_registry_ca: "{{ pwa_registry_ca | default('registry-ca.pem') }}"
+      pwa_certbot_names: "{{ pwa_certbot_names | default([]) }}"
 
   # Checked first, so that nothing below can leave httpd with a configuration it cannot start with.
   - name: is the sign-in file in place
@@ -166,6 +173,19 @@
       mode: '0644'
     notify: reload httpd
 
+  # Rewrite rules at server level (pwa.conf) do not reach the HTTPS virtual host in ssl.conf unless it
+  # turns the rewrite engine on and inherits them. Without this, the redirect to pwa_public_name
+  # only worked over plain HTTP.
+  - name: HTTPS virtual host applies pwa.conf's rewrite rules
+    blockinfile:
+      path: /etc/httpd/conf.d/ssl.conf
+      insertafter: '^<VirtualHost _default_:443>'
+      marker: "# {mark} pwa-next: server-level rewrite rules apply here too (playbooks/pwa.yaml)"
+      block: |
+        RewriteEngine On
+        RewriteOptions Inherit
+    notify: reload httpd
+
   # mod_auth_openidc 2.4.16 (RHEL 9 AppStream) crashes every httpd worker at start-up when the module
   # is loaded but not configured, i.e. with password sign-in. So load it only for CILogon. The
   # package marks this file %config(noreplace), so updates keep the setting.
@@ -204,6 +224,49 @@
       name: httpd
       state: started
       enabled: true
+
+  # The host's own Let's Encrypt certificate (pwa_certbot_names). The deploy hook installs each new
+  # certificate for Apache and also writes it to the site's certificate directory, which hostcert.yaml
+  # copies from on every Ansible run. Renewal is certbot-renew.timer (EPEL certbot, twice a day).
+  - name: directory for Let's Encrypt HTTP challenges
+    file:
+      path: /var/www/acme
+      state: directory
+      mode: '0755'
+
+  - name: certbot
+    dnf:
+      name: certbot
+      state: present
+    when: pwa_certbot_names | length > 0
+
+  - name: certbot deploy hook
+    copy:
+      src: '{{ stashdir }}/pwa-certbot-deploy.sh'
+      dest: /usr/local/sbin/pwa-certbot-deploy
+      mode: '0750'
+    when: pwa_certbot_names | length > 0
+
+  # Apache must already serve the challenge directory when the first request is made.
+  - name: apply Apache changes before asking for a certificate
+    meta: flush_handlers
+
+  - name: ask for the certificate (once; certbot keeps the hook for renewals)
+    command: >-
+      certbot certonly --non-interactive --agree-tos --register-unsafely-without-email
+      --webroot -w /var/www/acme --cert-name {{ pwa_certbot_names[0] }}
+      {% for name in pwa_certbot_names %}-d {{ name }} {% endfor %}
+      --deploy-hook /usr/local/sbin/pwa-certbot-deploy
+    args:
+      creates: "/etc/letsencrypt/live/{{ pwa_certbot_names[0] }}/fullchain.pem"
+    when: pwa_certbot_names | length > 0
+
+  - name: certificate renewal timer
+    systemd:
+      name: certbot-renew.timer
+      state: started
+      enabled: true
+    when: pwa_certbot_names | length > 0
 
   - name: hourly host inventory refresh from the Lookup Service
     systemd:

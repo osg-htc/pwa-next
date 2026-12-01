@@ -28,6 +28,14 @@ Alias /favicon.ico /usr/share/pwa-next/static/brand/favicon.ico
     AllowOverride None
 </Directory>
 
+# Let's Encrypt HTTP challenges for hosts that get their own certificate (pwa_certbot_names,
+# certbot --webroot). Empty and harmless on the others.
+Alias /.well-known/acme-challenge/ /var/www/acme/.well-known/acme-challenge/
+<Directory /var/www/acme>
+    Options None
+    AllowOverride None
+</Directory>
+
 # --- the application ---------------------------------------------------------
 # No request body larger than 2 MB (the logo upload is the largest), so oversized
 # form posts never reach Werkzeug's multipart parser.
@@ -41,8 +49,15 @@ WSGIScriptAlias / /usr/share/pwa-next/pwa.wsgi process-group=pwa application-gro
 
 # Never run the application over plain HTTP; published files stay reachable.
 RewriteEngine On
+# The application answers on one name only, pwa_public_name: CILogon returns to that name, and the
+# sign-in session cookie belongs to it. Other names (aliases) still serve the published files.
+RewriteCond %{HTTP_HOST} !^{{ pwa_public_name | regex_escape }}(:[0-9]+)?$ [NC]
+RewriteCond %{REQUEST_URI} !^/pub/
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
+RewriteRule ^ https://{{ pwa_public_name }}%{REQUEST_URI} [R=301,L]
 RewriteCond %{HTTPS} !=on
 RewriteCond %{REQUEST_URI} !^/pub/
+RewriteCond %{REQUEST_URI} !^/\.well-known/acme-challenge/
 RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 
 # --- sign-in -----------------------------------------------------------------
@@ -81,6 +96,10 @@ OIDCPassClaimsAs        environment
     Require all granted
 </Location>
 <Location /favicon.ico>
+    AuthType None
+    Require all granted
+</Location>
+<Location /.well-known/acme-challenge/>
     AuthType None
     Require all granted
 </Location>
