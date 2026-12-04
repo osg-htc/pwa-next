@@ -52,4 +52,20 @@
     {% endfor %}
   </table>
 </section>
+{% if api_tokens is not none %}
+<section class="card" id="tokens">
+  <h2>Personal access tokens in use <span class="count">{{ api_tokens|length }}</span></h2>
+  <p class="help">Tokens people made for AI assistants and scripts (the MCP server). Revoke one on its owner's page.</p>
+  {% if api_tokens %}
+  <table>
+    <thead><tr><th>Person</th><th>Token</th><th>Can</th><th>Ends</th><th>Last used</th></tr></thead>
+    {% for t in api_tokens %}
+    <tr><td><a href="{{ url_for('ui.user_page', ident=t.user.id) }}#tokens">{{ t.user.label }}</a></td><td>{{ t.name }} <span class="quiet"><code>{{ t.prefix }}…</code></span></td>
+      <td>{% if t.can_change %}<span class="pill warn">change things</span>{% else %}read{% endif %}</td>
+      <td>{{ t.expires.strftime("%Y-%m-%d") }}</td><td class="quiet">{{ t.last_used|ago }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="quiet">None.</p>{% endif %}
+</section>
+{% endif %}
 {% endblock %}

@@ -144,7 +144,7 @@ Pages also carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and 
 | Deployment | Rehearsed in EL9 containers only (`packaging/rehearse.sh`, `packaging/rehearse-ansible.sh`): RPM build and install, PostgreSQL 13, Apache with mod_wsgi and password sign-in, and the Ansible playbook. Not yet on a real host. SELinux enforcing is not handled (AGLT2 runs permissive). |
 | CILogon | The mod_auth_openidc configuration parses but has never met CILogon. Client registration, the claim names, and which eduGAIN identity providers CILogon admits all need confirming against a real login. |
 | Linking the existing PWA accounts | Implemented (see docs/MIGRATION.md) but not yet exercised with a real CILogon login. In the OSG/WLCG instance only 6 of the 51 people who own something have a CILogon identity on record; the rest use local passwords and will need an administrator's one-click confirmation at first login. |
-| Scripted access | `pwa mcp` (docs/MCP.md) gives AI assistants the read tools and five change tools, run locally on the host by its administrators. Not yet: remote MCP for everyone with a login (personal tokens or CILogon), a REST API. PWA's admin API is not reproduced. |
+| Scripted access | MCP server for AI assistants (docs/MCP.md): remote at `/mcp` with personal access tokens (read-only, or "can change things" within the owner's permissions), or local `pwa mcp` for the host's administrators. Read tools plus change tools covering hosts, groups, tests, archives, meshes and tasks, follow-up, access and teams, each with a dry run. Changes go through `pwa/ops.py`, shared with the web pages. Not yet: CILogon sign-in for MCP, a REST API. PWA's admin API is not reproduced. |
 | pScheduler-side validation | Validation uses the bundled schemas; asking a live pScheduler (`psconfig validate` does) would catch what schemas cannot. |
 | Schema migrations | Done (Alembic from RHEL 9 AppStream, `pwa/schema.py`, `pwa/migrations/`): every command brings the schema up to date; databases from 0.2.3 and older are stamped as the baseline first. A new table or column needs a model change AND a migration; `tests/test_schema.py` checks they agree. |
 | Browser check | Pages were exercised over HTTP and by tests, but not looked at in a browser by the author. |
@@ -160,7 +160,9 @@ pwa/authz.py       roles and grants          pwa/lookup.py     Lookup Service sy
 pwa/importer.py    one-time import from PWA  pwa/compat.py     semantic template comparison
 pwa/testinfo.py    test-type help, tool support  pwa/reports.py  configuration analyses
 pwa/web/           Flask app, pages          pwa/specs/        schemas from pScheduler and pSConfig
-pwa/mcp.py         MCP server (stdio)        pwa/cli.py        the `pwa` command
+pwa/mcp.py         MCP server (tools, stdio) pwa/cli.py        the `pwa` command
+pwa/ops.py         changes (web and MCP)     pwa/tokens.py     personal access tokens
+pwa/web/mcp_http.py  MCP over HTTP (/mcp)
 pwa/sites.py       site registries (CRIC, GOCDB, OSG Topology) for Reports > Follow-up with sites
 tools/             baseline fetch, import check              tests/   pytest suite
 ```

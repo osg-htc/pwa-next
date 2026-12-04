@@ -348,5 +348,30 @@ class SiteContact(Base):
     created_by = Column(String(255))
 
 
+class ApiToken(Base):
+    """A personal access token for the remote MCP server (/mcp), made on its owner's People page.
+
+    Only a SHA-256 of the token is kept; the token itself is shown once.  A token acts
+    as its owner, within the owner's permissions, and only reads unless `can_change`.
+    Created by migration 0004; keep the two in step.
+    """
+    __tablename__ = "api_tokens"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)          # the owner's label for it ("laptop Claude Code")
+    prefix = Column(String(16), nullable=False)         # first characters, to recognise it in lists
+    token_hash = Column(String(64), unique=True, nullable=False)
+    can_change = Column(Boolean, default=False, nullable=False)
+    created = Column(DateTime, default=now)
+    expires = Column(DateTime, nullable=False)
+    last_used = Column(DateTime)
+    revoked = Column(DateTime)
+    user = relationship("User")
+
+    @property
+    def active(self):
+        return self.revoked is None and self.expires > now()
+
+
 SCOPE_MODELS = {"host": Host, "hostgroup": HostGroup, "test": Test,
                 "archive": Archive, "mesh": Mesh}

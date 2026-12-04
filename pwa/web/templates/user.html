@@ -14,6 +14,47 @@
   {% if person.is_admin %}<p>Service administrator: everything.</p>{% endif %}
   {% include "_held.html" %}
 </section>
+{% if tokens is not none %}
+<section class="card" id="tokens">
+  <h2>Personal access tokens</h2>
+  <p class="help">A token lets an AI assistant or a script use pwa-next as {{ "you" if person.id == user.id else person.label }}, through the MCP server at <code>{{ mcp_url }}</code>. It can do no more than {{ "you" if person.id == user.id else "this person" }} can on these pages, and only reads unless it was made to change things. Every change it makes is recorded under History with the token's name.</p>
+  {% if new_token %}
+  <div class="flash ok">
+    <p><strong>Your new token “{{ new_token_obj.name }}”.</strong> Copy it now: it is not shown again, and pwa-next keeps only a fingerprint of it.</p>
+    <p><code class="token">{{ new_token }}</code></p>
+    <p>For Claude Code, for example:</p>
+    <pre>claude mcp add --transport http pwa-next {{ mcp_url }} \
+    --header "Authorization: Bearer {{ new_token }}"</pre>
+    <p class="quiet">Keep it like a password. If it may have been seen by anyone else, revoke it below and make another.</p>
+  </div>
+  {% endif %}
+  {% if tokens %}
+  <table class="plain">
+    <tr><th>Name</th><th>Can</th><th>Made</th><th>Ends</th><th>Last used</th><th></th></tr>
+    {% for t in tokens %}
+    <tr{% if not t.active %} class="quiet"{% endif %}><td>{{ t.name }} <span class="quiet"><code>{{ t.prefix }}…</code></span></td>
+      <td>{% if t.can_change %}<span class="pill warn">change things</span>{% else %}read{% endif %}</td>
+      <td>{{ t.created|ago }}</td>
+      <td>{% if t.revoked %}revoked {{ t.revoked|ago }}{% elif t.expires <= now %}expired {{ t.expires|ago }}{% else %}{{ t.expires.strftime("%Y-%m-%d") }}{% endif %}</td>
+      <td>{{ t.last_used|ago }}</td>
+      <td class="actions">{% if t.active %}<form method="post" class="inline" data-confirm="Revoke the token “{{ t.name }}”? Anything using it stops working at once.">{{ csrf_field() }}<input type="hidden" name="action" value="token-revoke"><input type="hidden" name="token_id" value="{{ t.id }}"><button class="danger">Revoke</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="quiet">No tokens.</p>{% endif %}
+  {% if person.id == user.id and not person.is_placeholder %}
+  <h3>Make a token</h3>
+  <form method="post" class="form">{{ csrf_field() }}<input type="hidden" name="action" value="token-create">
+    <div class="field"><label for="token_name">Name</label>
+      <input id="token_name" name="name" maxlength="120" required placeholder="e.g. Claude Code on my laptop">
+      <p class="help">Says where it is used; History shows it next to every change made with it.</p></div>
+    <div class="field"><label for="token_days">Lasts</label>
+      <select id="token_days" name="days">{% for d in token_days %}<option value="{{ d }}" {% if d == token_default %}selected{% endif %}>{{ d }} days</option>{% endfor %}</select></div>
+    <div class="field check"><label><input type="checkbox" name="can_change"> Can change things (within what you may change); otherwise it can only look</label></div>
+    <button>Make token</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
 {% if user.is_admin %}
 <section class="card">
   <h2>Administration</h2>

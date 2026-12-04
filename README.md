@@ -51,7 +51,8 @@ python -m pwa lookup-sync [--dry-run]   refresh hosts from the Lookup Service, t
 python -m pwa publish                   publish everything again
 python -m pwa serve [--port N]          development server
 python -m pwa site-sync [--dry-run]     who runs each host, from WLCG CRIC, GOCDB, OSG Topology
-python -m pwa mcp --as <login>         MCP server for AI assistants (docs/MCP.md)
+python -m pwa mcp --as <login>         MCP server for AI assistants, local (docs/MCP.md;
+                                       remote: /mcp with a personal access token)
 ```
 
 Settings are environment variables, or `KEY=value` lines in the file named by `PWA_CONFIG`; `pwa/config.py` lists them.

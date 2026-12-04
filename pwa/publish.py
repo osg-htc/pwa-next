@@ -300,6 +300,52 @@ def _write_atomically(path, data):
         raise
 
 
+def _render(session, builder):
+    """Every file to publish: yields (path, template, withheld tasks, schema-check?) and,
+    for each mesh, records its withheld tasks as (slug, task name, reason) in builder.withheld."""
+    builder.withheld = []
+    meshes = session.query(m.Mesh).order_by(m.Mesh.slug).all()
+    for mesh in meshes:
+        good, withheld = builder.publishable(mesh.tasks)
+        for t in withheld:
+            builder.withheld.append((mesh.slug, t.name, "; ".join(builder.spec_errors(t.test))))
+        yield "config/" + mesh.slug, builder.mesh_template(mesh, good), withheld, True
+
+    by_host = builder.tasks_by_host()
+    for host in builder.membership.all_hosts():
+        good, withheld = builder.publishable(by_host.get(host.id, []))
+        # Same assembly code as the mesh files, whose structure was checked
+        # above, so the per-host files are not schema-checked a second time.
+        yield "auto/" + host.hostname, builder.host_template(host, good), withheld, False
+
+
+def plan(session, reference=True, merge=()):
+    """What publish_all would do now, without writing or recording anything.
+
+    Returns {"changed": [paths], "added": [paths], "removed": [paths],
+    "failed": [(path, reason)], "withheld": [(mesh slug, task name, reason)]}.
+    Used to preview a change before it is committed (MCP dry runs).
+    """
+    builder = Builder(session, reference=reference, merge=merge)
+    state = {p.path: p.sha256 for p in session.query(m.Publication)}
+    out = {"changed": [], "added": [], "removed": [], "failed": [], "withheld": []}
+    wanted = set()
+    for rel, template, _, check in _render(session, builder):
+        wanted.add(rel)
+        errors = builder.problems(template) if check else []
+        if errors:
+            out["failed"].append((rel, errors[0]))
+            continue
+        digest = hashlib.sha256(_dump(template)).hexdigest()
+        if rel not in state:
+            out["added"].append(rel)
+        elif state[rel] != digest:
+            out["changed"].append(rel)
+    out["removed"] = sorted(p for p in state if p not in wanted)
+    out["withheld"] = builder.withheld
+    return out
+
+
 def publish_all(session, out_dir, base_url, reference=True, merge=()):
     """Render everything; replace the files that changed and are valid.
 
@@ -337,21 +383,12 @@ def publish_all(session, out_dir, base_url, reference=True, merge=()):
         pub.message = "\n".join("withheld task “%s”: %s" % (t.name, "; ".join(builder.spec_errors(t.test)))
                                 for t in withheld)
 
+    for rel, template, withheld, check in _render(session, builder):
+        emit(rel, template, withheld, check=check)
+    result["withheld"] = builder.withheld
     meshes = session.query(m.Mesh).order_by(m.Mesh.slug).all()
-    for mesh in meshes:
-        good, withheld = builder.publishable(mesh.tasks)
-        for t in withheld:
-            result["withheld"].append((mesh.slug, t.name, "; ".join(builder.spec_errors(t.test))))
-        emit("config/" + mesh.slug, builder.mesh_template(mesh, good), withheld)
 
-    by_host = builder.tasks_by_host()
-    for host in builder.membership.all_hosts():
-        good, withheld = builder.publishable(by_host.get(host.id, []))
-        # Same assembly code as the mesh files, whose structure was checked
-        # above, so the per-host files are not schema-checked a second time.
-        emit("auto/" + host.hostname, builder.host_template(host, good), withheld, check=False)
-
-    index = [{"include": ["%s/config/%s" % (base_url.rstrip("/"), mesh.slug)]} for mesh in meshes]
+    index =[{"include": ["%s/config/%s" % (base_url.rstrip("/"), mesh.slug)]} for mesh in meshes]
     data = _dump(index)
     index_path = os.path.join(out_dir, "index.json")
     if not os.path.exists(index_path) or open(index_path, "rb").read() != data:
