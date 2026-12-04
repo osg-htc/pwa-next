@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.5
+Version:        0.2.6
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,15 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Fri Dec 04 2026 Shawn McKee - 0.2.6-1
+- Lookup sync: a host the Lookup Service first listed only by address
+  (created as an IP-named host) is renamed once its registration gives a host
+  name of its own (pScheduler URL or listed host name, not reverse DNS) that
+  is unused and forward-resolves to that address. Its groups, tasks and
+  history stay with it. Registrations that give only an address join the one
+  named host that has it, instead of re-creating the IP-named duplicate.
+  `pwa lookup-sync --dry-run` lists the renames it would make (#12).
+
 * Tue Dec 01 2026 Shawn McKee - 0.2.5-1
 - Meshes: an optional dashboard name, published as each task's
   reference.display-task-group (empty = the mesh name, as before). Meshes
