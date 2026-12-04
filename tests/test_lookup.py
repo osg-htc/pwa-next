@@ -16,6 +16,9 @@ def host(uri, names, site="Site", communities=("WLCG",)):
 
 PTR = {"192.0.2.10": "node10.example.org", "192.0.2.20": "old-name.example.org"}
 resolve = lambda addresses: {a: PTR[a] for a in addresses if a in PTR}
+FWD = {"ps.example.cl": {"192.0.2.40"}, "hand.example.org": {"192.0.2.50"}, "taken.example.org": {"192.0.2.60"},
+       "elsewhere.example.org": {"198.51.100.9"}}
+forward = lambda names: {n: FWD[n] for n in names if n in FWD}
 
 
 def test_names_prefer_what_the_host_advertises():
@@ -77,3 +80,75 @@ def test_dry_run_changes_nothing(app, db):
     summary = lookup.sync(db, [svc("lookup/host/1", "https://new.example.org/pscheduler")], [], dry_run=True,
                           resolve=resolve)
     assert summary["created"] == ["new.example.org"] and db.query(m.Host).count() == before
+
+
+def test_host_first_seen_by_address_is_renamed_once_it_registers_a_name(app, db):
+    # registered yesterday before its PTR existed, so the inventory knows it by address; it is in a group
+    stuck = m.Host(hostname="192.0.2.40", source="lookup")
+    group = m.HostGroup(name="Latency hosts")
+    group.members.append(stuck)
+    db.add_all([stuck, group])
+    db.commit()
+    ident = stuck.id
+    # two registrations of the same host: one gives only the address, one also lists its name
+    records = [svc("lookup/host/7", "https://192.0.2.40/pscheduler"),
+               svc("lookup/host/8", "https://192.0.2.40/pscheduler")]
+    hosts = [host("lookup/host/7", ["192.0.2.40"]), host("lookup/host/8", ["192.0.2.40", "ps.example.cl"])]
+    summary = lookup.sync(db, records, hosts, resolve=resolve, forward=forward)
+    assert summary["renamed"] == [("192.0.2.40", "ps.example.cl")] and summary["created"] == []
+    renamed = db.get(m.Host, ident)
+    assert renamed.hostname == "ps.example.cl" and [x.name for x in renamed.groups] == ["Latency hosts"]
+    assert db.query(m.Host).filter_by(hostname="192.0.2.40").count() == 0
+    # the next sync finds it under its name and changes nothing
+    again = lookup.sync(db, records, hosts, resolve=resolve, forward=forward)
+    assert again["renamed"] == [] and again["created"] == []
+
+
+def test_address_names_that_stay(app, db):
+    db.add_all([m.Host(hostname="192.0.2.50", source="manual"),      # added by hand under its address
+                m.Host(hostname="192.0.2.10", source="lookup"),      # only a PTR name: not reason enough
+                m.Host(hostname="192.0.2.60", source="lookup"),      # its name is already taken
+                m.Host(hostname="taken.example.org", source="manual"),
+                m.Host(hostname="192.0.2.90", source="lookup"),      # its name resolves to another address
+                m.Host(hostname="192.0.2.91", source="lookup")])     # it lists a name that does not resolve
+    db.commit()
+    records = [svc("lookup/host/1", "https://192.0.2.50/pscheduler"),
+               svc("lookup/host/2", "https://192.0.2.10/pscheduler"),
+               svc("lookup/host/3", "https://192.0.2.60/pscheduler"),
+               svc("lookup/host/4", "https://192.0.2.90/pscheduler"),
+               svc("lookup/host/5", "https://192.0.2.91/pscheduler")]
+    hosts = [host("lookup/host/4", ["192.0.2.90", "elsewhere.example.org"]),
+             host("lookup/host/5", ["192.0.2.91", "docker1-atl"]),
+             host("lookup/host/1", ["192.0.2.50", "hand.example.org"]),
+             host("lookup/host/2", ["192.0.2.10"]),
+             host("lookup/host/3", ["192.0.2.60", "taken.example.org"])]
+    summary = lookup.sync(db, records, hosts, resolve=resolve, forward=forward)
+    assert summary["renamed"] == []
+    names = {h.hostname for h in db.query(m.Host)}
+    assert {"192.0.2.50", "192.0.2.10", "192.0.2.60", "192.0.2.90", "192.0.2.91"} <= names
+
+
+def test_dry_run_reports_a_rename_without_making_it(app, db):
+    db.add(m.Host(hostname="192.0.2.40", source="lookup"))
+    db.commit()
+    summary = lookup.sync(db, [svc("lookup/host/8", "https://ps.example.cl/pscheduler")],
+                          [host("lookup/host/8", ["192.0.2.40"])], dry_run=True, resolve=resolve,
+                          forward=forward)
+    assert summary["renamed"] == [("192.0.2.40", "ps.example.cl")]
+    assert db.query(m.Host).filter_by(hostname="192.0.2.40").count() == 1
+
+
+def test_address_only_registration_joins_the_one_host_with_that_address(app, db):
+    db.add_all([m.Host(hostname="named.example.org", source="lookup",
+                       addresses=[{"address": "192.0.2.70", "family": 4}]),
+                m.Host(hostname="if-a.example.org", source="lookup",
+                       addresses=[{"address": "192.0.2.80", "family": 4}]),
+                m.Host(hostname="if-b.example.org", source="lookup",          # multi-homed: same address
+                       addresses=[{"address": "192.0.2.80", "family": 4}])])
+    db.commit()
+    records = [svc("lookup/host/1", "https://192.0.2.70/pscheduler"),
+               svc("lookup/host/2", "https://192.0.2.80/pscheduler")]
+    hosts = [host("lookup/host/1", ["192.0.2.70"]), host("lookup/host/2", ["192.0.2.80"])]
+    summary = lookup.sync(db, records, hosts, resolve=resolve, forward=forward)
+    assert summary["created"] == ["192.0.2.80"]        # ambiguous: a separate entry, as before
+    assert db.query(m.Host).filter_by(hostname="192.0.2.70").count() == 0

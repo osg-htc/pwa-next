@@ -97,6 +97,8 @@ def main(argv=None):
         print("%sLookup Service lists %d hosts: %d new, %d updated, %d unchanged, %d now self-registering" % (
             "(dry run) " if args.dry_run else "", r["registered"], len(r["created"]), r["updated"],
             r["unchanged"], len(r["adopted"])))
+        for old, new in r["renamed"]:
+            print("  renamed: %s -> %s (it now registers a host name)" % (old, new))
         if args.dry_run:
             for name in r["created"][:40]:
                 print("  new:", name)
