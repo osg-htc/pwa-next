@@ -60,6 +60,8 @@ def create_app(overrides=None):
         if request.endpoint in ("static", "pub.config_index", "pub.config", "pub.auto",
                                 "dev.login", "dev.login_as", "ui.brand_logo", "ui.favicon"):
             return None
+        if request.endpoint == "mcp_http.endpoint":      # a bearer token, checked there; no cookie, no CSRF
+            return None
         if g.user is None:
             if app.config["AUTH"] == "dev":
                 return redirect(url_for("dev.login"))
@@ -108,8 +110,15 @@ def create_app(overrides=None):
                 return "%d %s%s" % (n, unit, "" if n == 1 else "s")
         return "%g seconds" % s
 
-    from . import views
-    for bp in views.blueprints:
+    from werkzeug.exceptions import Forbidden
+    from .. import ops
+
+    @app.errorhandler(ops.Denied)
+    def _denied(e):          # a permission check in pwa.ops: the same page as abort(403, ...)
+        return Forbidden(str(e))
+
+    from . import mcp_http, views
+    for bp in views.blueprints + [mcp_http.bp]:
         app.register_blueprint(bp)
     return app
 

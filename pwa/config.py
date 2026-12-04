@@ -22,6 +22,8 @@ PWA_LOOKUP_NEW_URL Search endpoint over the next-generation Lookup Service index
                    records); also read by `pwa lookup-sync` when set.  Unset: the current format only.
 PWA_ISSUES_URL     Where the Help page sends bug reports and feature requests
                    (default: the pwa-next issue tracker on GitHub).
+PWA_MCP_ORIGINS    Comma-separated web origins (https://host) whose pages may call /mcp besides
+                   this site's own.  Programs that are not browsers send no Origin and need nothing here.
 """
 import os
 
@@ -62,6 +64,8 @@ def load(overrides=None):
         "LOOKUP_NEW_URL": get("PWA_LOOKUP_NEW_URL"),
         "ISSUES_URL": get("PWA_ISSUES_URL", "https://github.com/osg-htc/pwa-next/issues"),
         "REGISTRY_CA": get("PWA_REGISTRY_CA"),
+        "MCP_ORIGINS": tuple(x.strip().rstrip("/") for x in (get("PWA_MCP_ORIGINS", "") or "").split(",")
+                             if x.strip()),
         "MERGE_DUPLICATES": tuple(x.strip() for x in (get("PWA_MERGE_DUPLICATES", "") or "").split(",") if x.strip()),
     }
     cfg.update(overrides or {})

@@ -29,7 +29,7 @@ def _empty(url):
 
 def test_a_database_from_before_migrations_is_upgraded(tmp_path):
     engine = _empty(os.environ.get("PWA_TEST_DATABASE_URL") or "sqlite:///%s" % (tmp_path / "old.db"))
-    old_tables = [t for name, t in m.Base.metadata.tables.items() if name != "site_contacts"]
+    old_tables = [t for name, t in m.Base.metadata.tables.items() if name not in ("site_contacts", "api_tokens")]
     m.Base.metadata.create_all(engine, tables=old_tables)          # what pwa-next 0.2.3 made
     with engine.begin() as conn:                                   # meshes.dashboard came with migration 0003
         if engine.dialect.name == "sqlite":                        # no DROP COLUMN before SQLite 3.35
@@ -43,7 +43,7 @@ def test_a_database_from_before_migrations_is_upgraded(tmp_path):
         conn.execute(m.Host.__table__.insert().values(hostname="kept.example.org", source="manual"))
     before, after = db.create_all(engine)
     assert before is None and after == schema.head()
-    assert "site_contacts" in inspect(engine).get_table_names()
+    assert {"site_contacts", "api_tokens"} <= set(inspect(engine).get_table_names())
     assert "dashboard" in [c["name"] for c in inspect(engine).get_columns("meshes")]
     with engine.connect() as conn:
         assert conn.execute(m.Host.__table__.select()).fetchone().hostname == "kept.example.org"

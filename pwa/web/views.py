@@ -10,7 +10,7 @@ from flask import (Blueprint, abort, current_app, flash, g, jsonify, redirect,
                    render_template, request, send_from_directory, session as cookie, url_for)
 from sqlalchemy import func, or_
 
-from .. import authz, branding, reports, services, specforms, testinfo
+from .. import authz, branding, ops, reports, services, specforms, testinfo, tokens
 from .. import models as m
 from .. import publish as publisher
 from . import publish_now
@@ -27,6 +27,11 @@ COMMON_INTERVALS = ["PT5M", "PT10M", "PT30M", "PT1H", "PT2H", "PT4H", "PT6H", "P
 # --------------------------------------------------------------------------
 # helpers
 # --------------------------------------------------------------------------
+
+def op():
+    """The signed-in person, for pwa.ops (which checks permission and records History)."""
+    return ops.Op(g.db, g.user, g.access)
+
 
 def need(action, scope_type, obj=None):
     if not g.access.can(action, scope_type, obj):
@@ -65,18 +70,8 @@ def is_htmx():
     return request.headers.get("HX-Request") == "true"
 
 
-def own(obj):
-    """Whoever creates something owns it."""
-    g.db.flush()
-    if not g.user.is_admin:
-        authz.grant(g.db, g.user, "owner", obj.object_type, obj, by=g.user)
-
-
 def unique_name(model, name, ignore_id=None):
-    q = g.db.query(model).filter(func.lower(model.name) == name.lower())
-    if ignore_id:
-        q = q.filter(model.id != ignore_id)
-    return q.first() is None
+    return op().unique(model, name, ignore_id)
 
 
 def stale_cutoff():
@@ -244,16 +239,13 @@ def host_new():
     values = {"hostname": "", "display_name": ""}
     if request.method == "POST":
         values = {k: (request.form.get(k) or "").strip() for k in values}
-        name = values["hostname"].lower()
-        if not re.match(r"^[a-z0-9]([a-z0-9.:-]*[a-z0-9])?$", name):
-            flash("Enter a host name or IP address.", "error")
-        elif g.db.query(m.Host).filter_by(hostname=name).first():
-            flash("%s is already in the inventory." % name, "error")
+        try:
+            host = ops.create_host(op(), values["hostname"], values["display_name"])
+        except ops.Invalid as e:
+            g.db.rollback()
+            flash(str(e), "error")
         else:
-            host = m.Host(hostname=name, display_name=values["display_name"] or None, source="manual")
-            g.db.add(host)
-            own(host)
-            done("Added %s." % name, "create", host)
+            done("Added %s." % host.hostname)
             return redirect(url_for("ui.host", ident=host.id))
     return render_template("host_new.html", values=values)
 
@@ -262,18 +254,17 @@ def host_new():
 def host(ident):
     host = find(m.Host, ident)
     if request.method == "POST":
-        need("edit", "host", host)
-        before = {"display_name": host.display_name, "display_url": host.display_url,
-                  "no_agent": host.no_agent, "archives": [a.name for a in host.archives]}
-        host.display_name = (request.form.get("display_name") or "").strip() or None
-        host.display_url = (request.form.get("display_url") or "").strip() or None
-        host.no_agent = request.form.get("no_agent") == "on"
         ids = {int(x) for x in request.form.getlist("archives")}
-        host.archives = [a for a in g.db.query(m.Archive) if a.id in ids]
-        after = {"display_name": host.display_name, "display_url": host.display_url,
-                 "no_agent": host.no_agent, "archives": [a.name for a in host.archives]}
-        done("Saved %s." % host.hostname, "edit", host,
-             {k: [before[k], after[k]] for k in before if before[k] != after[k]})
+        try:
+            ops.update_host(op(), host, display_name=request.form.get("display_name"),
+                            display_url=request.form.get("display_url"),
+                            no_agent=request.form.get("no_agent") == "on",
+                            archives=[a for a in g.db.query(m.Archive) if a.id in ids])
+        except ops.Invalid as e:
+            g.db.rollback()
+            flash("Not saved: %s" % e, "error")
+        else:
+            done("Saved %s." % host.hostname)
         return redirect(url_for("ui.host", ident=host.id))
     usage = services.host_usage(g.db, host)
     return render_template("host.html", host=host, usage=usage,
@@ -290,7 +281,7 @@ def host_remove(ident):
     need("delete", "host", host)
     usage = services.host_usage(g.db, host)
     if request.method == "POST":
-        summary = services.remove_host(g.db, host, g.user)
+        summary = ops.remove_host(op(), host)
         done("Removed %s from %d host group(s) and deleted it; %d mesh(es) republished." % (
             summary["hostname"], len(summary["groups"]), len(summary["meshes"])))
         return redirect(url_for("ui.hosts"))
@@ -336,16 +327,13 @@ def group_new():
     values = {"name": "", "description": "", "intended_test": ""}
     if request.method == "POST":
         values = {k: (request.form.get(k) or "").strip() for k in values}
-        if not values["name"]:
-            flash("Give the group a name.", "error")
-        elif not unique_name(m.HostGroup, values["name"]):
-            flash("There is already a host group called “%s”." % values["name"], "error")
+        try:
+            group = ops.create_group(op(), values["name"], values["description"], values["intended_test"] or None)
+        except ops.Invalid as e:
+            g.db.rollback()
+            flash(str(e), "error")
         else:
-            group = m.HostGroup(name=values["name"], description=values["description"],
-                                intended_test=values["intended_test"] or None)
-            g.db.add(group)
-            own(group)
-            done("Created host group “%s”. Now add hosts." % group.name, "create", group, republish=False)
+            done("Created host group “%s”. Now add hosts." % group.name, republish=False)
             return redirect(url_for("ui.group", ident=group.id))
     return render_template("group_new.html", values=values, test_types=specforms.available("tests"),
                            friendly=specforms.FRIENDLY_TYPES)
@@ -365,30 +353,15 @@ def _group_context(group):
 def group(ident):
     group = find(m.HostGroup, ident)
     if request.method == "POST":
-        need("edit", "hostgroup", group)
-        name = (request.form.get("name") or "").strip()
-        rule = _rule_from_form(request.form)
-        errors = services.validate_rule(rule)
-        if not name:
-            errors.append("the group needs a name")
-        elif not unique_name(m.HostGroup, name, group.id):
-            errors.append("another host group is already called “%s”" % name)
-        if errors:
-            flash("Not saved: " + "; ".join(errors) + ".", "error")
+        try:
+            before, after, _ = ops.update_group(
+                op(), group, name=request.form.get("name"), description=request.form.get("description"),
+                intended_test=request.form.get("intended_test") or None, rule=_rule_from_form(request.form))
+        except ops.Invalid as e:
+            g.db.rollback()
+            flash("Not saved: " + "; ".join(e.errors) + ".", "error")
         else:
-            before = len(services.Membership(g.db).of(group))
-            changed = {}
-            if group.rule != rule:
-                changed["rule"] = [group.rule, rule]
-            if group.name != name:
-                changed["name"] = [group.name, name]
-            group.name, group.rule = name, rule
-            group.description = (request.form.get("description") or "").strip()
-            group.intended_test = request.form.get("intended_test") or None
-            g.db.flush()
-            after = len(services.Membership(g.db).of(group))
-            done("Saved “%s” (%d hosts%s)." % (group.name, after,
-                 "" if before == after else ", was %d" % before), "edit", group, changed)
+            done("Saved “%s” (%d hosts%s)." % (group.name, after, "" if before == after else ", was %d" % before))
         return redirect(url_for("ui.group", ident=group.id))
     ctx = _group_context(group)
     return render_template(
@@ -478,25 +451,20 @@ def group_member_action(ident, host_id, action):
 @ui.route("/groups/<int:ident>/includes", methods=["POST"])
 def group_include(ident):
     group = find(m.HostGroup, ident)
-    need("edit", "hostgroup", group)
     child = find(m.HostGroup, request.form.get("child_id", type=int))
-    if services.would_loop(group, child):
-        flash("“%s” already contains “%s”, so including it would make a loop." % (child.name, group.name), "error")
-    elif child not in group.includes:
-        group.includes.append(child)
-        done("“%s” now includes every host in “%s”." % (group.name, child.name), "include-group", group,
-             {"group": child.name})
+    try:
+        if ops.include_group(op(), group, child):
+            done("“%s” now includes every host in “%s”." % (group.name, child.name))
+    except ops.Invalid as e:
+        flash(str(e), "error")
     return redirect(url_for("ui.group", ident=group.id))
 
 
 @ui.route("/groups/<int:ident>/includes/<int:child_id>/remove", methods=["POST"])
 def group_uninclude(ident, child_id):
     group, child = find(m.HostGroup, ident), find(m.HostGroup, child_id)
-    need("edit", "hostgroup", group)
-    if child in group.includes:
-        group.includes.remove(child)
-        done("“%s” no longer includes “%s”." % (group.name, child.name), "uninclude-group", group,
-             {"group": child.name})
+    if ops.uninclude_group(op(), group, child):
+        done("“%s” no longer includes “%s”." % (group.name, child.name))
     return redirect(url_for("ui.group", ident=group.id))
 
 
@@ -514,12 +482,12 @@ KINDS = {"groups": (m.HostGroup, "hostgroup", "ui.group", "ui.groups"),
 def delete(kind, ident):
     model, scope, detail_view, list_view = KINDS[kind]
     obj = find(model, ident)
-    need("delete", scope, obj)
     label = obj.label
-    blockers = services.delete_object(g.db, obj, g.user)
-    if blockers:
-        flash("“%s” is still in use, so it was not deleted: %s." % (
-            label, "; ".join(blockers[:6]) + (" …" if len(blockers) > 6 else "")), "error")
+    try:
+        ops.delete_item(op(), obj)
+    except ops.Invalid as e:
+        g.db.rollback()
+        flash(str(e), "error")
         return redirect(url_for(detail_view, ident=ident))
     done("Deleted “%s”." % label)
     return redirect(url_for(list_view))
@@ -529,30 +497,8 @@ def delete(kind, ident):
 def clone(kind, ident):
     model, scope, detail_view, _ = KINDS[kind]
     src = find(model, ident)
-    need("create", scope)
-    name, n = src.name + " (copy)", 2
-    while not unique_name(model, name):
-        name, n = "%s (copy %d)" % (src.name, n), n + 1
-    if model is m.HostGroup:
-        new = m.HostGroup(name=name, description=src.description, intended_test=src.intended_test,
-                          rule=src.rule, members=list(src.members), excludes=list(src.excludes),
-                          includes=list(src.includes))
-    elif model is m.Test:
-        new = m.Test(name=name, description=src.description, type=src.type, spec=dict(src.spec or {}),
-                     tools=list(src.tools or []), repeat=src.repeat, slip=src.slip, sliprand=src.sliprand)
-    elif model is m.Archive:
-        new = m.Archive(name=name, description=src.description, definition=json.loads(json.dumps(src.definition)))
-    else:
-        slug, k = src.slug + "-copy", 2
-        while g.db.query(m.Mesh).filter_by(slug=slug).first():
-            slug, k = "%s-copy-%d" % (src.slug, k), k + 1
-        new = m.Mesh(name=name, slug=slug, description=src.description, archives=list(src.archives))
-        # A copy starts with its tasks switched off so it publishes nothing by surprise.
-        new.tasks = [m.MeshTask(position=t.position, name=t.name, topology=t.topology, test=t.test,
-                                group_a=t.group_a, group_b=t.group_b, enabled=False) for t in src.tasks]
-    g.db.add(new)
-    own(new)
-    done("Copied “%s” to “%s”." % (src.name, new.name), "clone", new, {"from": src.name})
+    new = ops.clone_item(op(), src)
+    done("Copied “%s” to “%s”." % (src.name, new.name))
     return redirect(url_for(detail_view, ident=new.id))
 
 
@@ -684,12 +630,6 @@ def _test_form(test, form=None, errors=()):
 def _apply_test_form(test):
     """Read the form into `test`.  Returns a list of problems."""
     form, errors = request.form, []
-    test.name = (form.get("name") or "").strip()
-    test.description = (form.get("description") or "").strip()
-    if not test.name:
-        errors.append("Give the test a name.")
-    elif not unique_name(m.Test, test.name, test.id):
-        errors.append("Another test is already called “%s”." % test.name)
     spec = {}
     if specforms.known("tests", test.type):
         try:
@@ -704,30 +644,11 @@ def _apply_test_form(test):
             spec.update(extra)
         except ValueError as e:
             errors.append("Additional options: not valid JSON (%s)." % e)
-    for k in specforms.PARTICIPANT_FIELDS:
-        spec.pop(k, None)
-    test.spec = spec
     tools = [t for t in form.getlist("tools") if t]
     tools += [t for t in re.split(r"[\s,]+", form.get("tools_other") or "") if t and t not in tools]
-    test.tools = tools
-    test.repeat = test.slip = None
-    if form.get("runs") != "continuous":
-        try:
-            test.repeat = specforms.normalize_duration(form.get("repeat") or "")
-        except ValueError:
-            errors.append("“Repeat every” needs a duration such as 6h, 30m or PT6H.")
-        if (form.get("slip") or "").strip():
-            try:
-                test.slip = specforms.normalize_duration(form["slip"])
-            except ValueError:
-                errors.append("“Start window” needs a duration such as 3h or PT3H.")
-        elif test.repeat:
-            test.slip = specforms.seconds_to_iso(specforms.iso_to_seconds(test.repeat) / 2)
-    test.sliprand = True
-    if not errors:
-        errors += specforms.validate("tests", test.type, spec)
-        errors += testinfo.problems(test.type, spec, test.tools)
-    return errors
+    repeat = "continuous" if form.get("runs") == "continuous" else (form.get("repeat") or "")
+    return errors + ops.apply_test(op(), test, form.get("name"), form.get("description"), spec, tools, repeat,
+                                   form.get("slip"), validate=not errors)
 
 
 @ui.route("/tests/new", methods=["GET", "POST"])
@@ -740,9 +661,8 @@ def test_new():
         if errors:
             g.db.expunge_all()
             return _test_form(test, request.form, errors), 400
-        g.db.add(test)
-        own(test)
-        done("Created test “%s”." % test.name, "create", test, republish=False)
+        ops.add_new(op(), test)
+        done("Created test “%s”." % test.name, republish=False)
         return redirect(url_for("ui.test", ident=test.id))
     return _test_form(test)
 
@@ -800,21 +720,14 @@ def _archive_form(archive, form=None, errors=()):
 def _apply_archive_form(archive):
     form, errors = request.form, []
     kind = archive.archiver
-    archive.name = (form.get("name") or "").strip()
-    archive.description = (form.get("description") or "").strip()
-    if not archive.name:
-        errors.append("Give the archive a name.")
-    elif not unique_name(m.Archive, archive.name, archive.id):
-        errors.append("Another archive is already called “%s”." % archive.name)
-    data = {}
+    data, top = {}, {}
     if specforms.known("archivers", kind):
         try:
             data = specforms.parse_form("archivers", kind, form)
         except specforms.SpecError as e:
             errors += e.errors
-    definition = {"archiver": kind, "data": data}
     for label, key, target in (("Additional settings", "spec_extra", data),
-                               ("Archive-level settings", "top_extra", definition)):
+                               ("Archive-level settings", "top_extra", top)):
         if (form.get(key) or "").strip():
             try:
                 extra = json.loads(form[key])
@@ -823,10 +736,8 @@ def _apply_archive_form(archive):
                 target.update({k: v for k, v in extra.items() if k not in ("archiver", "data")})
             except ValueError as e:
                 errors.append("%s: not valid JSON (%s)." % (label, e))
-    archive.definition = definition
-    if not errors:
-        errors += specforms.validate("archivers", kind, data)
-    return errors
+    return errors + ops.apply_archive(op(), archive, form.get("name"), form.get("description"), kind, data, top,
+                                      validate=not errors)
 
 
 @ui.route("/archives/new", methods=["GET", "POST"])
@@ -839,9 +750,8 @@ def archive_new():
         if errors:
             g.db.expunge_all()
             return _archive_form(archive, request.form, errors), 400
-        g.db.add(archive)
-        own(archive)
-        done("Created archive “%s”." % archive.name, "create", archive, republish=False)
+        ops.add_new(op(), archive)
+        done("Created archive “%s”." % archive.name, republish=False)
         return redirect(url_for("ui.archive", ident=archive.id))
     return _archive_form(archive)
 
@@ -857,8 +767,10 @@ def archive(ident):
             page = _archive_form(archive, request.form, errors)
             g.db.rollback()
             return page, 400
+        # Only the names of what changed: archive settings can hold credentials, and History is open to all.
         done("Saved “%s”." % archive.name, "edit", archive,
-             {"definition": [before, archive.definition]} if before != archive.definition else None)
+             {"settings changed": sorted(ops._changed_keys(before, archive.definition))}
+             if before != archive.definition else None)
         return redirect(url_for("ui.archive", ident=archive.id))
     return _archive_form(archive)
 
@@ -874,26 +786,11 @@ def meshes():
     return render_template("meshes.html", meshes=rows, pubs=pubs)
 
 
-def _slug(text):
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-
-
 def _apply_mesh_form(mesh):
-    form, errors = request.form, []
-    mesh.name = (form.get("name") or "").strip()
-    mesh.description = (form.get("description") or "").strip()
-    mesh.dashboard = (form.get("dashboard") or "").strip()
-    slug = (form.get("slug") or "").strip() or _slug(mesh.name)
-    if not mesh.name:
-        errors.append("Give the mesh a name.")
-    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", slug or ""):
-        errors.append("The address may only contain letters, digits, dots, dashes and underscores.")
-    elif g.db.query(m.Mesh).filter(m.Mesh.slug == slug, m.Mesh.id != (mesh.id or 0)).first():
-        errors.append("Another mesh is already published at “%s”." % slug)
-    mesh.slug = slug
+    form = request.form
     ids = {int(x) for x in form.getlist("archives")}
-    mesh.archives = [a for a in g.db.query(m.Archive) if a.id in ids]
-    return errors
+    return ops.apply_mesh(op(), mesh, form.get("name"), form.get("slug"), form.get("description"),
+                          form.get("dashboard"), [a for a in g.db.query(m.Archive) if a.id in ids])
 
 
 @ui.route("/meshes/new", methods=["GET", "POST"])
@@ -908,9 +805,8 @@ def mesh_new():
                 flash(e, "error")
             g.db.expunge_all()
         else:
-            g.db.add(mesh)
-            own(mesh)
-            done("Created mesh “%s”. Now add tasks." % mesh.name, "create", mesh)
+            ops.add_new(op(), mesh)
+            done("Created mesh “%s”. Now add tasks." % mesh.name)
             return redirect(url_for("ui.mesh", ident=mesh.id))
     return render_template("mesh_new.html", mesh=mesh, form=request.form,
                            archives=g.db.query(m.Archive).order_by(m.Archive.name).all())
@@ -979,35 +875,13 @@ def task(ident, task_id=None):
         group_a = g.db.get(m.HostGroup, form.get("group_a_id", type=int) or 0)
         group_b = g.db.get(m.HostGroup, form.get("group_b_id", type=int) or 0)
         topology = "disjoint" if form.get("topology") == "disjoint" else "mesh"
-        if not name:
-            errors.append("Give the task a name.")
-        elif any(t.name == name and t.id != task.id for t in mesh.tasks):
-            errors.append("This mesh already has a task called “%s”." % name)
-        if test is None:
-            errors.append("Choose a test (start typing its name).")
-        elif testinfo.addressing(test.type) == "none":
-            errors.append("%s tests are not addressed by host, so they cannot be used in a task." % testinfo.title(test.type))
-        elif testinfo.addressing(test.type) == "each" and topology == "disjoint":
-            topology = "mesh"         # each host runs it on its own: one group is all it needs
-            group_b = None
-        if group_a is None:
-            errors.append("Choose a host group.")
-        if topology == "disjoint" and group_b is None:
-            errors.append("A two-group task needs a second host group.")
-        if not errors:
-            before = None if not task.id else {"test": task.test.name, "a": task.group_a.name,
-                                               "b": task.group_b.name if task.group_b else None,
-                                               "topology": task.topology, "name": task.name}
-            task.name, task.test, task.topology = name, test, topology
-            task.group_a, task.group_b = group_a, group_b if topology == "disjoint" else None
-            task.enabled = form.get("enabled") == "on"
-            if not task.id:
-                task.position = max([t.position for t in mesh.tasks] + [-1]) + 1
-                mesh.tasks.append(task)
-            after = {"test": test.name, "a": group_a.name, "b": task.group_b.name if task.group_b else None,
-                     "topology": topology, "name": name}
-            done("Saved task “%s”." % name, "edit-task" if before else "add-task", mesh,
-                 {"task": name, "before": before, "after": after})
+        try:
+            ops.save_task(op(), mesh, task if task_id else None, name, test, group_a,
+                          group_b if topology == "disjoint" else None, topology, form.get("enabled") == "on")
+        except ops.Invalid as e:
+            errors = [x.replace("Choose a test.", "Choose a test (start typing its name).") for x in e.errors]
+        else:
+            done("Saved task “%s”." % name)
             return redirect(url_for("ui.mesh", ident=mesh.id))
         picked = {"test": test, "group_a": group_a, "group_b": group_b, "name": name, "topology": topology,
                   "enabled": form.get("enabled") == "on"}
@@ -1024,21 +898,15 @@ def task_action(ident, task_id, action):
     if task.mesh_id != mesh.id:
         abort(404)
     if action == "toggle":
-        task.enabled = not task.enabled
-        done("Task “%s” %s." % (task.name, "enabled" if task.enabled else "disabled"),
-             "enable-task" if task.enabled else "disable-task", mesh, {"task": task.name})
+        ops.set_task_enabled(op(), mesh, task, not task.enabled)
+        done("Task “%s” %s." % (task.name, "enabled" if task.enabled else "disabled"))
     elif action == "delete":
-        name = task.name
-        mesh.tasks.remove(task)
-        done("Deleted task “%s”." % name, "delete-task", mesh, {"task": name})
+        done("Deleted task “%s”." % ops.delete_task(op(), mesh, task))
     elif action in ("up", "down"):
-        ordered = list(mesh.tasks)
-        i = ordered.index(task)
+        i = list(mesh.tasks).index(task)
         j = i - 1 if action == "up" else i + 1
-        if 0 <= j < len(ordered):
-            ordered[i], ordered[j] = ordered[j], ordered[i]
-            for pos, t in enumerate(ordered):
-                t.position = pos
+        if 0 <= j < len(mesh.tasks):
+            ops.move_task(op(), mesh, task, j)
             done("Moved “%s”." % task.name, republish=False)
     else:
         abort(404)
@@ -1195,10 +1063,7 @@ def follow_up_record():
 def follow_up_delete(ident):
     from .. import followup
     entry = find(m.SiteContact, ident)
-    if not (g.user.is_admin or entry.created_by == g.user.label):
-        abort(403)
-    site = entry.site
-    followup.delete(g.db, g.user, entry)
+    site = ops.delete_site_contact(op(), entry)
     done("Deleted an entry for %s." % site, republish=False)
     return redirect(url_for("ui.reports_follow_up") + "#" + followup.anchor(site))
 
@@ -1223,7 +1088,11 @@ def access():
             for scope in authz.SCOPES}
     counts = dict(g.db.query(m.Grant.principal_id, func.count())
                   .filter(m.Grant.principal_type == "user").group_by(m.Grant.principal_id).all())
+    api_tokens = None
+    if g.user.is_admin:
+        api_tokens = [tk for tk in g.db.query(m.ApiToken).order_by(m.ApiToken.created.desc()) if tk.active]
     return render_template("access.html", users=users, teams=teams, wide=wide, grant_counts=counts,
+                           api_tokens=api_tokens,
                            roles={s: authz.roles_for(s, True) for s in authz.SCOPES},
                            role_help=authz.ROLE_HELP)
 
@@ -1249,42 +1118,33 @@ def grant_add():
     role = form.get("role")
     if principal is None:
         flash("Choose a person or a team (start typing a name).", "error")
-    elif role not in authz.roles_for(scope_type, obj is None):
-        flash("That role does not apply here.", "error")
     else:
-        authz.grant(g.db, principal, role, scope_type, obj, by=g.user)
-        target = obj.label if obj is not None else "all " + authz.SCOPES[scope_type].lower()
-        done("%s is now %s of %s." % (getattr(principal, "label", None) or principal.name, role, target),
-             "grant", obj, {"to": getattr(principal, "label", None) or principal.name, "role": role,
-                            "scope": target}, republish=False)
+        try:
+            ops.grant_access(op(), principal, role, scope_type, obj)
+        except ops.Invalid:
+            flash("That role does not apply here.", "error")
+        else:
+            target = obj.label if obj is not None else "all " + authz.SCOPES[scope_type].lower()
+            done("%s is now %s of %s." % (getattr(principal, "label", None) or principal.name, role, target),
+                 republish=False)
     return back("ui.access")
 
 
 @ui.route("/access/grants/<int:grant_id>/delete", methods=["POST"])
 def grant_delete(grant_id):
-    gr = find(m.Grant, grant_id)
-    obj = g.db.get(m.SCOPE_MODELS[gr.scope_type], gr.scope_id) if gr.scope_id else None
-    if not (g.user.is_admin or (obj is not None and g.access.can("grant", gr.scope_type, obj))):
-        abort(403)
-    services.audit(g.db, g.user, "revoke", obj, {"role": gr.role, "principal": "%s:%s" % (
-        gr.principal_type, gr.principal_id)}, object_type=gr.scope_type)
-    g.db.delete(gr)
+    ops.revoke_access(op(), find(m.Grant, grant_id))
     done("Access removed.", republish=False)
     return back("ui.access")
 
 
 @ui.route("/access/teams", methods=["POST"])
 def team_new():
-    if not g.user.is_admin:
-        abort(403)
-    name = (request.form.get("name") or "").strip()
-    if not name or g.db.query(m.Team).filter(func.lower(m.Team.name) == name.lower()).first():
-        flash("Give the team a name that is not already used.", "error")
+    try:
+        team = ops.create_team(op(), request.form.get("name"), request.form.get("description"))
+    except ops.Invalid as e:
+        flash(str(e), "error")
         return redirect(url_for("ui.access"))
-    team = m.Team(name=name, description=(request.form.get("description") or "").strip())
-    g.db.add(team)
-    g.db.flush()
-    done("Created team “%s”." % name, "create-team", object_type="team", republish=False)
+    done("Created team “%s”." % team.name, republish=False)
     return redirect(url_for("ui.team", ident=team.id))
 
 
@@ -1299,23 +1159,17 @@ def team(ident):
         target = g.db.get(m.User, request.form.get("user_id", type=int) or 0)
         member = next((tm for tm in team.members if target and tm.user_id == target.id), None)
         if action == "add" and target and not member:
-            team.members.append(m.TeamMember(user=target))
-            done("Added %s to %s." % (target.label, team.name), "team-add", object_type="team",
-                 detail={"team": team.name, "user": target.label}, republish=False)
+            ops.add_team_member(op(), team, target)
+            done("Added %s to %s." % (target.label, team.name), republish=False)
         elif action == "remove" and member:
-            team.members.remove(member)
-            done("Removed %s from %s." % (target.label, team.name), "team-remove", object_type="team",
-                 detail={"team": team.name, "user": target.label}, republish=False)
+            ops.remove_team_member(op(), team, target)
+            done("Removed %s from %s." % (target.label, team.name), republish=False)
         elif action == "manager" and member:
-            member.is_manager = not member.is_manager
+            ops.set_team_manager(op(), team, target, not member.is_manager)
             done("%s %s manage this team." % (target.label, "can now" if member.is_manager else "can no longer"),
-                 "team-manager", object_type="team", detail={"team": team.name, "user": target.label},
                  republish=False)
         elif action == "delete" and g.user.is_admin:
-            g.db.query(m.Grant).filter_by(principal_type="team", principal_id=team.id).delete()
-            name = team.name
-            g.db.delete(team)
-            done("Deleted team “%s”." % name, "delete-team", object_type="team", republish=False)
+            done("Deleted team “%s”." % ops.delete_team(op(), team), republish=False)
             return redirect(url_for("ui.access"))
         elif action == "add":
             flash("Choose a person (start typing a name).", "error")
@@ -1338,10 +1192,35 @@ def _describe(grants):
 @ui.route("/access/users/<int:ident>", methods=["GET", "POST"])
 def user_page(ident):
     person = find(m.User, ident)
+    own_page = person.id == g.user.id
+    new_token = None
     if request.method == "POST":
+        action = request.form.get("action")
+        if action == "token-create":
+            if not own_page:                    # a token is made by the person who will hold it
+                abort(403)
+            try:
+                tok, new_token = tokens.create(g.db, person, request.form.get("name"),
+                                               request.form.get("can_change") == "on",
+                                               request.form.get("days", tokens.DEFAULT_DAYS))
+            except tokens.TokenError as e:
+                g.db.rollback()
+                flash(str(e), "error")
+                return redirect(url_for("ui.user_page", ident=person.id) + "#tokens")
+            g.db.commit()
+            # Shown on this response only (never in a cookie or a redirect), then only its hash remains.
+            return _user_page(person, new_token=new_token, new_token_obj=tok)
+        if action == "token-revoke":
+            tok = g.db.get(m.ApiToken, request.form.get("token_id", type=int) or 0)
+            if tok is None or tok.user_id != person.id:
+                abort(404)
+            if not (own_page or g.user.is_admin):
+                abort(403)
+            tokens.revoke(g.db, tok, g.user)
+            done("Revoked the token “%s”." % tok.name, republish=False)
+            return redirect(url_for("ui.user_page", ident=person.id) + "#tokens")
         if not g.user.is_admin:
             abort(403)
-        action = request.form.get("action")
         if action == "save":
             if person.id == g.user.id and request.form.get("is_admin") != "on":
                 flash("You cannot remove your own administrator role.", "error")
@@ -1374,9 +1253,18 @@ def user_page(ident):
                      republish=False)
                 return redirect(url_for("ui.access"))
         return redirect(url_for("ui.user_page", ident=person.id))
+    return _user_page(person)
+
+
+def _user_page(person, new_token=None, new_token_obj=None):
     grants = g.db.query(m.Grant).filter_by(principal_type="user", principal_id=person.id).all()
     only_them = authz.only_changer_of(g.db, person) if g.user.is_admin else []
-    return render_template("user.html", person=person, held=_describe(grants), only_them=only_them)
+    show_tokens = person.id == g.user.id or g.user.is_admin
+    return render_template("user.html", person=person, held=_describe(grants), only_them=only_them,
+                           tokens=tokens.listed_for(g.db, person) if show_tokens else None,
+                           token_days=tokens.EXPIRY_CHOICES, token_default=tokens.DEFAULT_DAYS,
+                           new_token=new_token, new_token_obj=new_token_obj,
+                           mcp_url=url_for("mcp_http.endpoint", _external=True), now=datetime.datetime.utcnow())
 
 
 # --------------------------------------------------------------------------
