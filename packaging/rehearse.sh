@@ -131,6 +131,20 @@ check "form posts accepted by every worker process" "6" "$ok"
 check "oversized request body refused by Apache" "413" "$(head -c 3000000 /dev/zero | curl -k -s -o /dev/null -w '%{http_code}' -u tester:testpw -X POST --data-binary @- $S/publish)"
 check "pages not cacheable, vary on cookie" "1" "$(curl -k -s -D - -o /dev/null -u tester:testpw $S/meshes | grep -c -i -E '^cache-control: private, no-store')"
 check "form post without the token refused" "400" "$(code -u tester:testpw -b $jar -X POST $S/publish)"
+# The MCP server: Apache must leave /mcp to the application and pass the bearer token on.
+mcp_auth=$(curl -k -s -D - -o /dev/null -X POST -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' $S/mcp | sed -n 's/^[Ww][Ww][Ww]-[Aa]uthenticate: \([A-Za-z]*\).*/\1/p' | tr -d '\r')
+check "MCP without a token: the application's own challenge, not Apache's" "Bearer" "$mcp_auth"
+mcp_token=$(runuser -u pwa -- env PWA_CONFIG=/etc/pwa/pwa.env python3 -c '
+from pwa import config, db, models as m, tokens
+cfg = config.load(); s = db.make_session_factory(db.make_engine(cfg["DATABASE_URL"]))()
+_, text = tokens.create(s, s.query(m.User).filter_by(subject="tester").one(), "rehearsal", False, 1)
+s.commit(); print(text)')
+mcp_tools=$(curl -k -s -X POST -H 'Content-Type: application/json' -H "Authorization: Bearer $mcp_token" \
+    -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $S/mcp \
+    | python3 -c 'import json, sys; t = json.load(sys.stdin)["result"]["tools"]; print(len(t) > 10 and all(x["annotations"]["readOnlyHint"] for x in t))')
+check "MCP with a read-only token lists only read tools" "True" "$mcp_tools"
+check "MCP answers GET with 405" "405" "$(code -H "Authorization: Bearer $mcp_token" $S/mcp)"
 if [ -f /work/export/configs.json ]; then
     slug=$(python3 -c 'import json; print(json.load(open("/tmp/export/configs.json"))[0]["url"])')
     check "an imported mesh is served" "200" "$(code $S/pub/config/$slug)"

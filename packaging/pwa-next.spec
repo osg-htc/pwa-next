@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.6
+Version:        0.2.7
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,20 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Fri Dec 04 2026 Shawn McKee - 0.2.7-1
+- MCP server reachable remotely at POST /mcp with personal access tokens,
+  made by each person on their own page (shown once, stored hashed, 1-365
+  days, read-only unless made to change things; administrators see and revoke
+  all). Schema migration 0004 adds the api_tokens table.
+- MCP tools cover hosts, groups, tests, archives, meshes and tasks, clone,
+  delete, replace everywhere, republish, follow-up entries, grants and teams;
+  every change tool takes dry_run (reports what would be published, changes
+  nothing).
+- Web pages and MCP share one change layer (pwa/ops.py). Archive edits record
+  which settings changed, not their values.
+- Apache: <Location /mcp> with AuthType None and WSGIPassAuthorization On is
+  needed for the remote MCP server (#13).
+
 * Fri Dec 04 2026 Shawn McKee - 0.2.6-1
 - Lookup sync: a host the Lookup Service first listed only by address
   (created as an IP-named host) is renamed once its registration gives a host
