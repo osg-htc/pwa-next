@@ -169,6 +169,15 @@ def candidate_names(service, host, ptr=None):
     return unique
 
 
+def own_names(service, host):
+    """Host names the registration itself gives (pScheduler URL first, then
+    listed names), without reverse DNS: a PTR is often a provider's generic
+    name, good enough to name a new host but not to rename a known one."""
+    locators = [urllib.parse.urlsplit(l).hostname for l in service.get("service-locator") or []]
+    listed = [n for n in (host or {}).get("host-name") or [] if n]
+    return list(dict.fromkeys(n.lower().strip("[]") for n in locators + listed if n and not _is_ip(n)))
+
+
 def addresses_of(service, host):
     locators = [urllib.parse.urlsplit(l).hostname for l in service.get("service-locator") or []]
     return [n for n in ((host or {}).get("host-name") or []) + locators if n and _is_ip(n)]
@@ -183,6 +192,17 @@ def reverse_dns(addresses, workers=48):
             return ip, None
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         return {ip: name for ip, name in pool.map(one, sorted(set(addresses))) if name}
+
+
+def forward_dns(names, workers=48):
+    """{name: set of addresses} for the names that resolve."""
+    def one(name):
+        try:
+            return name, {i[4][0] for i in socket.getaddrinfo(name, None)}
+        except (OSError, UnicodeError):
+            return name, set()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return {n: a for n, a in pool.map(one, sorted(set(names))) if a}
 
 
 def describe(service, host):
@@ -206,18 +226,56 @@ def describe(service, host):
             "addresses": addresses, "info": info}
 
 
-def sync(session, services, hosts, now=None, dry_run=False, resolve=reverse_dns):
+def sync(session, services, hosts, now=None, dry_run=False, resolve=reverse_dns, forward=forward_dns):
     """Create or refresh inventory hosts.  Returns a summary dict.
 
     A registration refreshes the inventory host that already goes by one of
     its names (see candidate_names); only when none does is a new host
     created.  `resolve` maps a list of addresses to {address: name}.
+
+    A host this sync once created under its bare address (it registered
+    before it had a name) is renamed when its registration now gives a host
+    name of its own that resolves to that address and that no other
+    inventory host uses (`forward` maps names to {name: addresses}): its agent asks for
+    /pub/auto/<name>, so under the address it could never get its tests.
+    The row keeps its id, so its groups and grants stay.  Hosts added by
+    hand under an address keep that name.
     """
     now = now or datetime.datetime.utcnow()
     by_uri = {h.get("uri"): h for h in hosts if h.get("uri")}
     pairs = [(s, by_uri.get(_first(s, "service-host"))) for s in services]
     ptr = resolve([a for s, h in pairs for a in addresses_of(s, h)]) if resolve else {}
     existing = {h.hostname: h for h in session.query(m.Host)}
+    # First pass: hosts this sync created under an address that now register a name of their own.
+    # A self-reported name only counts if it resolves to the address the host goes by: hosts list
+    # unqualified names, container and VPN names, and other hosts' names.
+    stuck = []
+    for service, host in pairs:
+        names = candidate_names(service, host, ptr)
+        name = next((n for n in names if n in existing), names[0] if names else None)
+        row = existing.get(name)
+        if row is not None and _is_ip(name) and row.source == "lookup":
+            stuck.append((name, [n for n in own_names(service, host) if n not in existing]))
+    resolved = forward([n for _, offered in stuck for n in offered]) if forward and stuck else {}
+    renames = {}                             # new name -> the address the row goes by now
+    for name, offered in stuck:
+        if name in renames.values():
+            continue
+        better = next((n for n in offered if n not in renames and name in resolved.get(n, ())), None)
+        if better:
+            renames[better] = name
+    new_name = {old: new for new, old in renames.items()}
+    # Named hosts by address, for registrations that give only an address (an older registration
+    # made before the host had a name, still listed until it expires): they belong to that host
+    # rather than becoming a second, address-named one.  Only when exactly one host has the address.
+    by_address = {}
+    for h in existing.values():
+        if not _is_ip(h.hostname):
+            for a in h.addresses or []:
+                by_address.setdefault(a.get("address"), set()).add(h.hostname)
+    for new, old in renames.items():
+        by_address.setdefault(old, set()).add(new)
+
     seen = {}
     unnamed = 0
     for service, host in pairs:
@@ -225,7 +283,12 @@ def sync(session, services, hosts, now=None, dry_run=False, resolve=reverse_dns)
         if not names:
             unnamed += 1
             continue
-        name = next((n for n in names if n in existing), names[0])
+        name = next((n for n in names if n in existing), None)
+        if name is None and all(_is_ip(n) for n in names):
+            owners = set().union(*(by_address.get(n, set()) for n in names))
+            name = owners.pop() if len(owners) == 1 else None
+        name = name or names[0]
+        name = new_name.get(name, name)      # every registration of a renamed host follows the new name
         fields = describe(service, host)
         if name in seen:                     # the same name registered twice: merge what it offers
             before = seen[name]
@@ -238,15 +301,21 @@ def sync(session, services, hosts, now=None, dry_run=False, resolve=reverse_dns)
         seen[name] = fields
 
     summary = {"registered": len(seen), "created": [], "updated": 0, "unchanged": 0,
-               "unnamed": unnamed, "adopted": []}
+               "unnamed": unnamed, "adopted": [], "renamed": []}
     for name, fields in sorted(seen.items()):
         row = existing.get(name)
+        if row is None and name in renames:
+            row = existing[renames[name]]
+            summary["renamed"].append((renames[name], name))
+            if not dry_run:
+                row.hostname = name
         if row is None:
             summary["created"].append(name)
             if not dry_run:
                 session.add(m.Host(hostname=name, source="lookup", last_seen=now, **fields))
             continue
         changed = any(getattr(row, k) != v for k, v in fields.items() if v or k in ("capabilities",))
+        changed = changed or name in renames
         summary["updated" if changed else "unchanged"] += 1
         if row.source != "lookup":
             summary["adopted"].append(name)      # added by hand earlier, now registering itself
