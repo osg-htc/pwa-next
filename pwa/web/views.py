@@ -119,12 +119,11 @@ def dashboard():
     placeholders = db.query(m.User).filter(m.User.subject.like("pwa:%")).count()
     links = authz.link_candidates(db)
     my_link = next((p for u, p in links if u.id == g.user.id), None)
-    recent = db.query(m.AuditLog).order_by(m.AuditLog.id.desc()).limit(12).all()
     last = db.query(func.max(m.Publication.published)).scalar()
     return render_template("dashboard.html", counts=counts, stale=stale, mesh_problems=mesh_problems,
                            host_problem_count=len(problems) - len(mesh_problems),
                            esmond_use=[(a, u) for a, u in esmond_use if u["meshes"] or u["hosts"]],
-                           unused=unused, placeholders=placeholders, recent=recent,
+                           unused=unused, placeholders=placeholders,
                            links=links if g.user.is_admin else [], my_link=my_link,
                            last_published=last, stale_days=STALE_DAYS)
 
