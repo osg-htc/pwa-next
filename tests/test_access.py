@@ -155,6 +155,25 @@ def test_federated_login_creates_accounts(tmp_path):
     assert not people["Vera Visitor"].is_admin and people["Vera Visitor"].idp.endswith("(eduGAIN)")
 
 
+
+def test_sign_out_link_only_for_oidc_sessions(tmp_path, app, as_user):
+    """CILogon sessions (claims passed by mod_auth_openidc) get a "sign out" link; others do not."""
+    oidc = create_app({"AUTH": "oidc", "DATABASE_URL": "sqlite:///%s" % (tmp_path / "o.db"),
+                       "PUBLISH_DIR": str(tmp_path / "pub"), "SECRET_KEY": "k", "TESTING": True})
+    c = oidc.test_client()
+    link = b'href="/oidc/redirect?logout=%2Fstatic%2Fsigned-out.html">sign out</a>'
+    signed_in = {"REMOTE_USER": "http://cilogon.org/serverA/users/1", "OIDC_CLAIM_name": "Ada"}
+    assert link in c.get("/meshes", environ_overrides=signed_in).data
+    # Password sign-in (Apache Basic) also sets REMOTE_USER but passes no claims: no link.
+    assert b">sign out</a>" not in c.get("/meshes", environ_overrides={"REMOTE_USER": "smckee"}).data
+    assert b">sign out</a>" not in as_user("bob").get("/meshes").data          # dev mode
+    blank = create_app({"AUTH": "oidc", "DATABASE_URL": "sqlite:///%s" % (tmp_path / "o2.db"),
+                        "PUBLISH_DIR": str(tmp_path / "pub2"), "SECRET_KEY": "k", "TESTING": True,
+                        "SIGNOUT_URL": ""})
+    assert b">sign out</a>" not in blank.test_client().get("/meshes", environ_overrides=signed_in).data
+    page = c.get("/static/signed-out.html")
+    assert page.status_code == 200 and b"You have signed out" in page.data
+
 def test_one_person_can_have_several_logins(tmp_path):
     app = create_app({"AUTH": "oidc", "DATABASE_URL": "sqlite:///%s" % (tmp_path / "o.db"),
                       "PUBLISH_DIR": str(tmp_path / "pub"), "SECRET_KEY": "k", "TESTING": True})

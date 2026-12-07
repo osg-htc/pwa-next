@@ -189,12 +189,14 @@
   # mod_auth_openidc 2.4.16 (RHEL 9 AppStream) crashes every httpd worker at start-up when the module
   # is loaded but not configured, i.e. with password sign-in. So load it only for CILogon. The
   # package marks this file %config(noreplace), so updates keep the setting.
+  # Loading or unloading the module needs a full restart: a graceful reload that loads it for the
+  # first time makes every worker segfault (production outage 2026-12-07, 7 minutes, /pub included).
   - name: load the CILogon module only when it is used
     lineinfile:
       path: /etc/httpd/conf.modules.d/10-auth_openidc.conf
-      regexp: '^\s*#?\s*LoadModule\s+auth_openidc_module'
+      regexp: '^\s*(#.*)?LoadModule\s+auth_openidc_module'
       line: "{{ '' if pwa_signin == 'oidc' else '# (not loaded: pwa uses password sign-in) ' }}LoadModule auth_openidc_module modules/mod_auth_openidc.so"
-    notify: reload httpd
+    notify: restart httpd
 
   # Password sign-in may be reachable from anywhere (outside testers), so ban addresses that keep
   # failing it: fail2ban's stock apache-auth filter, with the site's defaults (5 failures in 10
@@ -282,6 +284,9 @@
       enabled: true
       daemon_reload: true
 
+  # The nightly database backup is in playbooks/pwabackup.yaml, which main.yaml imports (so the regular
+  # ansible-pull installs it; this playbook only runs by hand).
+
   # Nightly: import a fresh copy of the production PWA's data into a scratch
   # database, publish, and compare with what production serves. CheckMK shows it
   # as job pwa_shadow; details in /var/log/pwa_shadow.log. Needs the read-only
@@ -306,6 +311,13 @@
     service:
       name: fail2ban
       state: reloaded
+
+  # Listed before the reload: handlers run in this order, so when both are notified the restart
+  # (module change) happens first and the reload after it is harmless.
+  - name: restart httpd
+    service:
+      name: httpd
+      state: restarted
 
   - name: reload httpd
     service:
