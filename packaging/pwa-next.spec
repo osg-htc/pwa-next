@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.7
+Version:        0.2.8
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,10 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Mon Dec 07 2026 Shawn McKee - 0.2.8-1
+- Overview page no longer shows "Recent changes"; the full change log is
+  under History (#14).
+
 * Fri Dec 04 2026 Shawn McKee - 0.2.7-1
 - MCP server reachable remotely at POST /mcp with personal access tokens,
   made by each person on their own page (shown once, stored hashed, 1-365
