@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.8
+Version:        0.2.9
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,9 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Mon Dec 07 2026 Shawn McKee - 0.2.9-1
+- Reports page links to History from its introduction (#15).
+
 * Mon Dec 07 2026 Shawn McKee - 0.2.8-1
 - Overview page no longer shows "Recent changes"; the full change log is
   under History (#14).
