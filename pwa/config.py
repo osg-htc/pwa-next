@@ -60,6 +60,9 @@ def load(overrides=None):
         "OIDC_EMAIL": get("PWA_OIDC_EMAIL", "OIDC_CLAIM_email"),
         "OIDC_IDP": get("PWA_OIDC_IDP", "OIDC_CLAIM_idp_name"),
         "SITE_NAME": get("PWA_SITE_NAME", "pSConfig Web Admin"),
+        # Where "sign out" goes when the person signed in through mod_auth_openidc. Its redirect URI
+        # ends the Apache session and then goes to the public page given as "logout" (same host only).
+        "SIGNOUT_URL": get("PWA_SIGNOUT_URL", "/oidc/redirect?logout=%2Fstatic%2Fsigned-out.html"),
         "LOOKUP_URL": get("PWA_LOOKUP_URL", "http://35.223.142.206/lookup/_search"),
         "LOOKUP_NEW_URL": get("PWA_LOOKUP_NEW_URL"),
         "ISSUES_URL": get("PWA_ISSUES_URL", "https://github.com/osg-htc/pwa-next/issues"),

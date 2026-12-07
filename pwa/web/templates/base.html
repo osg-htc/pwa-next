@@ -34,6 +34,7 @@
   <span class="who">
     <a href="{{ url_for('ui.user_page', ident=user.id) }}">{{ user.label }}</a>{% if user.is_admin %} <span class="pill">administrator</span>{% endif %}
     {% if auth_mode == "dev" %}<a class="quiet" href="{{ url_for('dev.login') }}">switch user</a>{% endif %}
+    {% if signout_url %}<a class="quiet" href="{{ signout_url }}">sign out</a>{% endif %}
   </span>
   {% endif %}
 </header>

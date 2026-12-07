@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signed out</title>
+<link rel="stylesheet" href="/static/pwa.css">
+<link rel="icon" href="/favicon.ico">
+</head>
+<!-- Served by Apache without sign-in: the "sign out" link ends the mod_auth_openidc session and
+     comes here (/oidc/redirect?logout=/static/signed-out.html). A page of the application would
+     send the person straight back to CILogon. -->
+<body>
+<header class="top">
+  <a class="brand" href="/"><img class="icon" src="/static/brand/pwa-next-icon.svg" alt=""><span>pSConfig Web Admin</span></a>
+</header>
+<main>
+  <h1>You have signed out</h1>
+  <p>Your session with this site has ended.</p>
+  <p>CILogon and your institution may still remember you, so signing in again can be quick.
+     On a shared computer, close the browser to end those sessions too.</p>
+  <p><a href="/">Sign in again</a></p>
+</main>
+</body>
+</html>

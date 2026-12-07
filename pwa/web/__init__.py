@@ -83,7 +83,21 @@ def create_app(overrides=None):
         return {"user": g.get("user"), "access": g.get("access"), "csrf": cookie["csrf"],
                 "brand": brand, "site_name": brand["site_name"], "auth_mode": app.config["AUTH"],
                 "app_version": __import__("pwa").__version__, "issues_url": app.config["ISSUES_URL"], "about_paragraphs": branding.paragraphs,
-                "scopes": authz.SCOPES, "public_url": app.config["PUBLIC_URL"].rstrip("/")}
+                "scopes": authz.SCOPES, "public_url": app.config["PUBLIC_URL"].rstrip("/"),
+                "signout_url": _signout_url()}
+
+    def _signout_url():
+        """The sign-out link, only for people signed in through mod_auth_openidc.
+
+        It passes the CILogon claims to each request (OIDCPassClaimsAs environment), so their
+        presence says the sign-in is an OIDC session that can be ended. Password sign-in (Apache
+        Basic) cannot be ended by a link, and dev mode has its own "switch user".
+        """
+        if app.config["AUTH"] != "oidc" or not app.config.get("SIGNOUT_URL"):
+            return None
+        if not any(k.startswith("OIDC_CLAIM_") for k in request.environ):
+            return None
+        return app.config["SIGNOUT_URL"]
 
     @app.template_filter("ago")
     def _ago(when):
