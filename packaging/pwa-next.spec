@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.9
+Version:        0.2.10
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,11 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Mon Dec 07 2026 Shawn McKee - 0.2.10-1
+- "sign out" link for CILogon sessions, landing on a public signed-out
+  page (#16). Deploy notes: loading mod_auth_openidc needs an httpd
+  restart, not a reload.
+
 * Mon Dec 07 2026 Shawn McKee - 0.2.9-1
 - Reports page links to History from its introduction (#15).
 
