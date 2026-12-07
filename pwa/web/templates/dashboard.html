@@ -62,9 +62,4 @@
      Toolkits read <code>{{ public_url }}/auto/&lt;hostname&gt;</code> or <code>{{ public_url }}/config/&lt;mesh&gt;</code>.</p>
   <form method="post" action="{{ url_for('ui.publish_all') }}">{{ csrf_field() }}<button class="secondary">Publish everything again now</button></form>
 </section>
-
-<section class="card">
-  <h2>Recent changes <a class="more" href="{{ url_for('ui.audit_log') }}">full history</a></h2>
-  {% include "_audit_rows.html" %}
-</section>
 {% endblock %}
