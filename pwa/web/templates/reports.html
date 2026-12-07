@@ -3,7 +3,7 @@
 {% block title %}Reports{% endblock %}
 {% block main %}
 <h1>Reports</h1>
-<p class="lead">What the current configuration adds up to. Everything here is worked out from the enabled tasks; nothing is measured on the hosts themselves.</p>
+<p class="lead">What the current configuration adds up to. Everything here is worked out from the enabled tasks; nothing is measured on the hosts themselves. Who changed what, and when, is in <a href="{{ url_for('ui.audit_log') }}">History</a>.</p>
 
 <section class="card">
   <h2>What is tested between two hosts?</h2>

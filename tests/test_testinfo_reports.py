@@ -118,4 +118,5 @@ def test_reports(app, as_user, db):
     b = as_user("admin")
     page = b.get("/reports").data.decode()
     assert "Measurements made more than once" in page and "same test" in page
+    assert 'href="/audit">History</a>' in page                     # change log is one click away
     assert b.get("/reports/between?a=%d&b=%d" % (app.ids["hosts"]["a"], app.ids["hosts"]["b"])).status_code == 200
