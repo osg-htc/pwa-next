@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.10
+Version:        0.2.11
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,13 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Tue Dec 08 2026 Shawn McKee - 0.2.11-1
+- Account linking (#17): the overview proposes accounts that share an
+  e-mail address or name with a newer login, not only imported ones;
+  account numbers and sign-in details in pickers; side-by-side review
+  before moving access; tokens move with a merged account; MCP tools
+  account_matches and merge_accounts. No schema change.
+
 * Mon Dec 07 2026 Shawn McKee - 0.2.10-1
 - "sign out" link for CILogon sessions, landing on a public signed-out
   page (#16). Deploy notes: loading mod_auth_openidc needs an httpd
