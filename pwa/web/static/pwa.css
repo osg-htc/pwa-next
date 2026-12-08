@@ -144,3 +144,5 @@ header.top .brand img.icon { height: 30px; width: 30px; }
 .powered { display: flex; align-items: center; gap: .8rem; color: var(--quiet); }
 .powered img { height: 32px; }
 header.top .brand img.plate, img.logo-preview.plate { background: #fff; border-radius: 6px; padding: 2px; }
+table.merge th:first-child { text-align: left; font-weight: 500; white-space: nowrap; width: 11rem; }
+table.merge td, table.merge th { vertical-align: top; }

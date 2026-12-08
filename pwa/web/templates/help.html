@@ -46,6 +46,8 @@
   <p>People appear under <a href="{{ url_for('ui.access') }}">People</a> after they have signed in once. Give access on an item's own page (“Who can change this”), or for every item of a kind under People. Teams let you give a whole group of people access in one step.</p>
   <h3>Remove someone</h3>
   <p>Service administrators open the person under <a href="{{ url_for('ui.access') }}">People</a>. Untick “May sign in” to stop them for now (everything comes back if you tick it again), or use “Delete account” to remove the account and its access for good. The page first lists anything nobody else could change afterwards. For accounts imported from the previous PWA, “Move this account's access” hands their access to another account instead.</p>
+  <h3>Give people back their access from before</h3>
+  <p>Someone who had access in the previous PWA, or who signed in another way before (a password, another institution), gets a new account that can only look the first time they sign in. When that account shares an e-mail address or a name with the earlier one, the overview lists the pair under “People waiting for their earlier access”: confirm it, review both side by side, or mark them as different people. Otherwise open the earlier account under <a href="{{ url_for('ui.access') }}">People</a> and use “Move this account's access”: the picker shows each account's number, how it signs in, its e-mail address and how much it can change, and the next page compares the two before anything changes. Everything moves to the account kept, and the person's old logins lead to it too.</p>
 </section>
 
 <section class="card">

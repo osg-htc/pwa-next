@@ -118,13 +118,19 @@ def dashboard():
               "groups": db.query(m.HostGroup).filter(~m.HostGroup.id.in_(used_groups or {0})).count()}
     placeholders = db.query(m.User).filter(m.User.subject.like("pwa:%")).count()
     links = authz.link_candidates(db)
-    my_link = next((p for u, p in links if u.id == g.user.id), None)
+    my_link = next((x.absorb for x in links if x.keep.id == g.user.id and x.reason == "e-mail"), None)
+    holds_nothing = not (g.user.is_admin or g.user.memberships or
+                         db.query(m.Grant).filter_by(principal_type="user", principal_id=g.user.id).count())
+    held = authz.holdings(db) if g.user.is_admin else {}
+    links = [{"match": x, "absorb": authz.describe_account(db, x.absorb, held)}
+             for x in links] if g.user.is_admin else []
     last = db.query(func.max(m.Publication.published)).scalar()
     return render_template("dashboard.html", counts=counts, stale=stale, mesh_problems=mesh_problems,
                            host_problem_count=len(problems) - len(mesh_problems),
                            esmond_use=[(a, u) for a, u in esmond_use if u["meshes"] or u["hosts"]],
                            unused=unused, placeholders=placeholders,
-                           links=links if g.user.is_admin else [], my_link=my_link,
+                           links=links, my_link=my_link,
+                           unlinked_hint=holds_nothing and not my_link and placeholders > 0,
                            last_published=last, stale_days=STALE_DAYS)
 
 
@@ -145,6 +151,42 @@ def publish_all():
     flash("Published: %d file(s) updated, %d unchanged, %d held back." % (
         result["written"], result["unchanged"], len(result["failed"])), "ok")
     return back("ui.dashboard")
+
+
+def _shared_names():
+    """Normalised names that more than one active account uses."""
+    seen = collections.Counter(authz.normal_name(n) for (n,) in
+                               g.db.query(m.User.name).filter(m.User.active.is_(True)) if n)
+    return {n for n, k in seen.items() if k > 1}
+
+
+def _account_label(u, shared=None):
+    """The name, with the account number when another account has the same name."""
+    shared = _shared_names() if shared is None else shared
+    return "%s #%d" % (u.label, u.id) if authz.normal_name(u.name) in shared else u.label
+
+
+def _account_hints(users, shared=frozenset()):
+    """[(user, hint)]: enough to tell same-named accounts apart in a picker.
+
+    The account number leads the hint unless the label already carries it (names in `shared`).
+    """
+    held = authz.holdings(g.db)
+    ago = current_app.jinja_env.filters["ago"]
+    out = []
+    for u in users:
+        h = held.get(u.id) or {}
+        bits = ([] if authz.normal_name(u.name) in shared else ["#%d" % u.id]) + [authz.sign_in_label(u)]
+        if u.email:
+            bits.append(u.email)
+        n = h.get("permissions", 0)
+        bits.append("%d permission%s" % (n, "" if n == 1 else "s"))
+        if u.is_admin:
+            bits.append("administrator")
+        if not u.is_placeholder:
+            bits.append("signed in %s" % ago(u.last_login) if u.last_login else "never signed in")
+        out.append((u, " · ".join(bits)))
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -186,10 +228,17 @@ def suggest(kind):
                 items.append(("team:%d" % t.id, t.name, "team, %d members" % len(t.members)))
         q = g.db.query(m.User)
         for w in words:
+            if re.fullmatch(r"#\d+", w):          # an account number, as the pickers and People show it
+                q = q.filter(m.User.id == int(w[1:]))
+                continue
             like = "%" + w + "%"
             q = q.filter(or_(m.User.name.ilike(like), m.User.email.ilike(like), m.User.subject.ilike(like)))
-        for u in q.filter(m.User.active.is_(True)).order_by(m.User.name).limit(30):
-            items.append(("%s%d" % (prefix, u.id), u.label, u.email or u.idp or ""))
+        found = q.filter(m.User.active.is_(True)).order_by(m.User.name, m.User.id).limit(30).all()
+        if request.args.get("not"):
+            found = [u for u in found if str(u.id) != request.args.get("not")]
+        shared = _shared_names()
+        for u, hint in _account_hints(found, shared):
+            items.append(("%s%d" % (prefix, u.id), _account_label(u, shared), hint))
     else:
         abort(404)
     return render_template("_suggest.html", items=items, text=text)
@@ -1234,11 +1283,29 @@ def user_page(ident):
             if target is None or target.id == person.id:
                 flash("Choose the account to move this access to.", "error")
             else:
-                label = person.label
-                authz.merge_users(g.db, person, target)
-                done("Moved all access of %s to %s." % (label, target.label), "merge-user",
-                     object_type="user", detail={"from": label, "to": target.label}, republish=False)
+                label = _account_label(person)
+                try:
+                    moved = ops.merge_accounts(op(), person, target)
+                except ops.Invalid as e:
+                    g.db.rollback()
+                    flash(str(e), "error")
+                    return redirect(url_for("ui.user_page", ident=person.id))
+                done("Moved all access of %s to %s (%d permission%s%s). %s is now one account." % (
+                    label, target.label, moved["permissions"], "" if moved["permissions"] == 1 else "s",
+                    ", administrator" if moved["administrator"] else "", target.label), republish=False)
                 return redirect(url_for("ui.user_page", ident=target.id))
+        elif action == "not-same":
+            other = g.db.get(m.User, request.form.get("other_id", type=int) or 0)
+            try:
+                ops.mark_not_same_person(op(), person, other)
+            except ops.Invalid as e:
+                g.db.rollback()
+                flash(str(e), "error")
+                return redirect(url_for("ui.user_page", ident=person.id))
+            done("%s and %s will not be proposed as the same person again." % (
+                _account_label(person), _account_label(other)), republish=False)
+            nxt = request.form.get("next") or ""
+            return redirect(nxt) if nxt.startswith("/") and not nxt.startswith("//") else back("ui.dashboard")
         elif action == "delete":
             if person.id == g.user.id:
                 flash("You cannot delete your own account.", "error")
@@ -1255,11 +1322,55 @@ def user_page(ident):
     return _user_page(person)
 
 
+@ui.route("/access/users/<int:ident>/merge")
+def user_merge_review(ident):
+    """Both accounts side by side before an administrator moves one into the other."""
+    if not g.user.is_admin:
+        abort(403)
+    source = find(m.User, ident)
+    target = g.db.get(m.User, request.args.get("target_id", type=int) or 0)
+    if target is None or target.id == source.id:
+        flash("Choose the account to move this access to (start typing a name or e-mail address).", "error")
+        return redirect(url_for("ui.user_page", ident=source.id) + "#merge")
+    held = authz.holdings(g.db)
+    shared = _shared_names()
+    match = next((x for x in authz.link_candidates(g.db, source)
+                  if {x.keep.id, x.absorb.id} == {source.id, target.id}), None)
+    warnings = []
+    if source.id == g.user.id:
+        warnings.append("You are signed in with the account that would be deleted. Swap the direction, "
+                        "or ask another service administrator.")
+    if target.is_placeholder and not source.is_placeholder:
+        warnings.append("The account that would be kept has no login of its own: it takes over the other's. "
+                        "Usually it is better the other way round.")
+    elif source.last_login and (target.last_login is None or source.last_login > target.last_login):
+        warnings.append("The account that would be deleted was signed in with more recently. Its login keeps "
+                        "working either way, but the account people know may be that one.")
+    if authz.normal_email(source.email) != authz.normal_email(target.email):
+        warnings.append("The e-mail addresses differ. Make sure these are the same person.")
+    if authz.normal_name(source.name) != authz.normal_name(target.name):
+        warnings.append("The names differ. Make sure these are the same person.")
+    if match is not None and (match.keep.id, match.absorb.id) != (target.id, source.id):
+        warnings.append("The usual direction is the other way: keep the account signed in with most recently.")
+    return render_template("merge.html", source=source, target=target, match=match, warnings=warnings,
+                           accounts=[(source, authz.describe_account(g.db, source, held), _account_label(source, shared)),
+                                     (target, authz.describe_account(g.db, target, held), _account_label(target, shared))],
+                           source_held=_describe(g.db.query(m.Grant).filter_by(
+                               principal_type="user", principal_id=source.id).all()))
+
+
 def _user_page(person, new_token=None, new_token_obj=None):
     grants = g.db.query(m.Grant).filter_by(principal_type="user", principal_id=person.id).all()
     only_them = authz.only_changer_of(g.db, person) if g.user.is_admin else []
+    matches = []
+    if g.user.is_admin:
+        held = authz.holdings(g.db)
+        for x in authz.link_candidates(g.db, person):
+            other = x.absorb if x.keep.id == person.id else x.keep
+            matches.append({"match": x, "other": other, "info": authz.describe_account(g.db, other, held)})
     show_tokens = person.id == g.user.id or g.user.is_admin
     return render_template("user.html", person=person, held=_describe(grants), only_them=only_them,
+                           matches=matches,
                            tokens=tokens.listed_for(g.db, person) if show_tokens else None,
                            token_days=tokens.EXPIRY_CHOICES, token_default=tokens.DEFAULT_DAYS,
                            new_token=new_token, new_token_obj=new_token_obj,

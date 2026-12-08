@@ -51,6 +51,8 @@ def _find(session, model, key, *, fields, kind):
     if key is None or str(key).strip() == "":
         raise ToolError("Say which %s." % kind)
     text = str(key).strip()
+    if text.startswith("#") and text[1:].isdigit():      # "#12", as the pages show account numbers
+        text = text[1:]
     if text.isdigit():
         obj = session.get(model, int(text))
         if obj is not None:
@@ -666,6 +668,36 @@ def t_list_access(ctx, kind=None, item=None, person=None, team=None):
                     "can change everything without a grant."}
 
 
+def _account_row(s, user, held):
+    d = authz.describe_account(s, user, held)
+    d["created"], d["last_login"] = _iso(d["created"]), _iso(d["last_login"])
+    return d
+
+
+def t_account_matches(ctx, person=None):
+    if not ctx.user.is_admin:
+        raise ToolError("Only a service administrator can see which accounts may belong to one person.")
+    s = ctx.s
+    who = _person(s, person) if person else None
+    held = authz.holdings(s)
+    return {"matches": [{"keep": _account_row(s, x.keep, held), "move_from": _account_row(s, x.absorb, held),
+                         "same": x.reason} for x in authz.link_candidates(s, who)][:MAX_LIST],
+            "note": "Each pair shares an e-mail address or a name. keep is the account signed in with most "
+                    "recently; merge_accounts(from_account=move_from.id, to_account=keep.id) moves everything to "
+                    "it. Confirm with the service's administrators that it is one person: identity providers "
+                    "assert e-mail addresses."}
+
+
+def t_merge_accounts(ctx, from_account, to_account):
+    s = ctx.s
+    source, target = _person(s, from_account), _person(s, to_account)
+    held = authz.holdings(s)
+    before = {"from": _account_row(s, source, held), "to": _account_row(s, target, held)}
+    moved = ops.merge_accounts(ctx.op, source, target)
+    s.flush()
+    return ctx.finish({"merged": before, "moved": moved, "account": target.id}, publish_files=False)
+
+
 def t_list_teams(ctx):
     return {"teams": [{"team": t.name, "id": t.id, "description": t.description, "members": len(t.members),
                        "managers": [tm.user.label for tm in t.members if tm.is_manager]}
@@ -1153,6 +1185,11 @@ TOOLS = [
     _r("history", "History", t_history,
        "Recent changes, newest first: who did what to which item. text filters by item or person.",
        {"limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}, "text": S}),
+    _r("account_matches", "Accounts that may be one person's", t_account_matches,
+       "Service administrators: pairs of accounts that share an e-mail address or a name, where one holds "
+       "access (typically imported from the previous PWA, or tied to a sign-in method no longer offered) and "
+       "the other is the account the person signs in with now. Optionally only those of one person.",
+       {"person": S}),
     _r("list_access", "Who has access", t_list_access,
        "Permission grants, filtered by kind (host, group, test, archive, mesh), item, person or team. "
        "Roles: owner (change, delete, manage access), editor (change), contributor (add and remove hosts "
@@ -1301,6 +1338,12 @@ TOOLS = [
        "Remove a grant, by grant_id (from list_access) or by kind, item, role and person or team.",
        {"grant_id": INT, "kind": ACCESS_KIND, "item": S, "role": ROLE, "person": S, "team": S},
        destructive=True),
+    _t("merge_accounts", "Make two accounts one", t_merge_accounts,
+       "When one person has two accounts (one from the previous PWA or an old sign-in method, and the one they "
+       "sign in with now): move everything from_account has (access, administrator role, teams, logins, tokens) "
+       "to to_account and delete from_account. Give accounts by id (#number), e-mail address or login; names "
+       "may be shared. Service administrators only. account_matches proposes pairs.",
+       {"from_account": S, "to_account": S}, ["from_account", "to_account"], destructive=True),
     _t("create_team", "Create a team", t_create_team,
        "Create a team (service administrators only), optionally with members and managers (people by e-mail "
        "address, login or name).", {"name": S, "description": S, "members": NAMES, "managers": NAMES}, ["name"]),
