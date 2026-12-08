@@ -196,10 +196,10 @@ def test_imported_access_is_offered_by_email_but_needs_confirming(app, as_user, 
     bob = db.get(m.User, app.ids["users"]["bob"])
     bob.email = "bob@example.org"
     db.commit()
-    assert [(u.name, p.name) for u, p in authz.link_candidates(db)] == [("Bob", "B. Builder (imported)")]
+    assert [(x.keep.name, x.absorb.name) for x in authz.link_candidates(db)] == [("Bob", "B. Builder (imported)")]
     rename = {"name": "Bob's now", "slug": "demo"}
     assert as_user("bob").post("/meshes/%d" % app.ids["mesh"], rename).status_code == 403   # not automatic
-    assert b"previous PWA uses your e-mail" in as_user("bob").get("/").data
+    assert b"earlier account uses your e-mail" in as_user("bob").get("/").data
     assert b"Confirm: same person" in as_user("admin").get("/").data
     assert as_user("bob").post("/access/users/%d" % old.id, {"action": "merge", "target_id": bob.id}).status_code == 403
     as_user("admin").post("/access/users/%d" % old.id, {"action": "merge", "target_id": bob.id})

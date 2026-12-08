@@ -27,6 +27,10 @@ How each person gets their access back:
 - **PWA knew their CILogon identity:** it works at their first login, with nothing to do.
 - **They used a local password or a certificate** (most people, in the OSG/WLCG instance): the account imports as a placeholder. When someone signs in with the same e-mail address, administrators see a proposal on the overview page and confirm it with one click. It is not automatic, because the address is asserted by the person's identity provider.
 - **No `users.json`:** the same, but placeholders have no names or addresses, so an administrator links each by hand (People, open the imported account, "Move this account's access").
+- **Same name, different address:** the overview proposes the pair too, marked "same name only", with no one-click confirmation: review the two side by side first.
+- **Someone who signed in another way before** (an interim password login, another institution): the account they used is proposed like an imported one when the new login shares its address or name. Confirming keeps the account they sign in with now, moves everything to it (access, administrator role, teams, tokens) and keeps the old login working for that account.
+- **Not proposed** (the address and name both differ): the person sees a note on the overview asking them to write to the contact under Branding with their old address and their account number. An administrator then opens the earlier account under People, "Move this account's access", and picks the new account: the picker shows each account's number, sign-in method, e-mail and how much it can change, and the next page compares both before anything changes.
+- **Different people who share a name:** "different people" stops the pair being proposed again.
 
 ## 2. Capture what PWA publishes
 

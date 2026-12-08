@@ -46,7 +46,7 @@
   <table>
     <thead><tr><th>Name</th><th>E-mail</th><th>Signs in through</th><th>Last seen</th><th>Items</th><th></th></tr></thead>
     {% for p in users %}
-    <tr><td><a href="{{ url_for('ui.user_page', ident=p.id) }}">{{ p.label }}</a></td><td>{{ p.email or "" }}</td><td class="quiet">{{ p.idp or "" }}</td>
+    <tr><td><a href="{{ url_for('ui.user_page', ident=p.id) }}">{{ p.label }}</a> <span class="quiet">#{{ p.id }}</span></td><td>{{ p.email or "" }}</td><td class="quiet">{{ p.idp or "" }}</td>
         <td class="quiet">{{ p.last_login|ago }}</td><td>{{ grant_counts.get(p.id, "") }}</td>
         <td>{% if p.is_admin %}<span class="pill">administrator</span>{% endif %}{% if not p.active %} <span class="pill bad">disabled</span>{% endif %}{% if p.is_placeholder %} <span class="pill warn">not linked to a login</span>{% endif %}</td></tr>
     {% endfor %}

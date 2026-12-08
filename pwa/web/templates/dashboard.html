@@ -4,16 +4,22 @@
 {% block main %}
 <h1>Overview</h1>
 <p class="lead">New here? <a href="{{ url_for('ui.help_page') }}">Read how this service works and how to do the common jobs.</a></p>
-{% if my_link and not user.is_admin %}<p class="flash warn">An account from the previous PWA uses your e-mail address ({{ my_link.email }}). Until a service administrator confirms it is yours, you will not have the access it had.</p>{% endif %}
+{% if my_link and not user.is_admin %}<p class="flash warn">An earlier account uses your e-mail address ({{ my_link.email }}). Until a service administrator confirms it is yours, you will not have the access it had.</p>{% endif %}
+{% if unlinked_hint and not user.is_admin %}<p class="flash">Did you change things in the previous PWA? If your access has not come back, it may be under another e-mail address. {% if brand.contact %}Write to {% if "://" in brand.contact %}<a href="{{ brand.contact }}">{{ brand.contact }}</a>{% else %}<a href="mailto:{{ brand.contact }}">{{ brand.contact }}</a>{% endif %}{% else %}Tell a service administrator{% endif %} with the address or name you used there, and this account number: #{{ user.id }}.</p>{% endif %}
 {% if links %}
 <section class="card">
-  <h2>People waiting for their earlier access</h2>
-  <p class="help">These people signed in with the same e-mail address as an account imported from the previous PWA. Confirm only if you are satisfied it is the same person: confirming gives the login everything the imported account could change.</p>
+  <h2>People waiting for their earlier access <span class="count">{{ links|length }}</span></h2>
+  <p class="help">Each person on the left signed in and shares an e-mail address or a name with the earlier account on the right, which holds access: one imported from the previous PWA, one whose sign-in method is no longer offered, or one from another identity provider. Confirm only if you are satisfied it is the same person: the login on the left then gets everything the earlier account could change, and the earlier account is deleted. “Review” shows both side by side first.</p>
   <table class="plain">
-    {% for u, p in links %}
-    <tr><td><a href="{{ url_for('ui.user_page', ident=u.id) }}">{{ u.label }}</a><br><span class="quiet">{{ u.email }} · signs in through {{ u.idp or "unknown" }}</span></td>
-        <td>imported account <a href="{{ url_for('ui.user_page', ident=p.id) }}">{{ p.label }}</a>{% if p.is_admin %} <span class="pill warn">administrator</span>{% endif %}</td>
-        <td class="actions"><form method="post" action="{{ url_for('ui.user_page', ident=p.id) }}" data-confirm="Give {{ u.label }} ({{ u.idp }}) all access of the imported account {{ p.label }}?">{{ csrf_field() }}<input type="hidden" name="action" value="merge"><input type="hidden" name="target_id" value="{{ u.id }}"><button class="secondary">Confirm: same person</button></form></td></tr>
+    {% for x in links %}{% set u, p, info = x.match.keep, x.match.absorb, x.absorb %}
+    <tr><td><a href="{{ url_for('ui.user_page', ident=u.id) }}">{{ u.label }}</a> <span class="quiet">#{{ u.id }}</span><br><span class="quiet">{{ u.email or "no e-mail" }} · signs in through {{ u.idp or "unknown" }} · {{ u.last_login|ago }}</span></td>
+        <td>earlier account <a href="{{ url_for('ui.user_page', ident=p.id) }}">{{ p.label }}</a> <span class="quiet">#{{ p.id }}</span>{% if p.is_admin %} <span class="pill warn">administrator</span>{% endif %}<br>
+          <span class="quiet">{{ info.email or "no e-mail" }} · {{ info.signs_in_through }} · {{ info.permissions }} permission(s)</span></td>
+        <td>{% if x.match.reason == "e-mail" %}same e-mail{% else %}<span class="pill warn">same name only</span>{% endif %}</td>
+        <td class="actions">
+          {% if x.match.reason == "e-mail" %}<form method="post" class="inline" action="{{ url_for('ui.user_page', ident=p.id) }}" data-confirm="Give {{ u.label }} (#{{ u.id }}, {{ u.idp }}) all access of {{ p.label }} (#{{ p.id }}, {{ info.signs_in_through }}), and delete #{{ p.id }}?">{{ csrf_field() }}<input type="hidden" name="action" value="merge"><input type="hidden" name="target_id" value="{{ u.id }}"><button class="secondary">Confirm: same person</button></form>{% endif %}
+          <a class="button secondary" href="{{ url_for('ui.user_merge_review', ident=p.id, target_id=u.id) }}">Review</a>
+          <form method="post" class="inline" action="{{ url_for('ui.user_page', ident=p.id) }}">{{ csrf_field() }}<input type="hidden" name="action" value="not-same"><input type="hidden" name="other_id" value="{{ u.id }}"><button class="link">different people</button></form></td></tr>
     {% endfor %}
   </table>
 </section>

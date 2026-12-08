@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "macros.html" import csrf_field with context %}
+{% block title %}Move access: {{ source.label }}{% endblock %}
+{% block main %}
+<p class="crumbs"><a href="{{ url_for('ui.access') }}">People</a> › <a href="{{ url_for('ui.user_page', ident=source.id) }}">{{ accounts[0][2] }}</a> ›</p>
+<h1>Make these one account</h1>
+<p class="lead">Everything the account on the left has moves to the account on the right: what it can change, its teams, its logins and its access tokens. The left one is then deleted. The person can sign in either way afterwards and gets the same account.</p>
+{% if match %}<p class="flash ok">Proposed because they have the same {{ "e-mail address" if match.reason == "e-mail" else "name" }}.</p>{% endif %}
+{% for w in warnings %}<p class="flash warn">{{ w }}</p>{% endfor %}
+
+<section class="card">
+  <table class="merge">
+    <thead><tr><th></th>
+      <th>Moves from (deleted afterwards)<br><a href="{{ url_for('ui.user_page', ident=source.id) }}">{{ accounts[0][2] }}</a></th>
+      <th>Keeps everything<br><a href="{{ url_for('ui.user_page', ident=target.id) }}">{{ accounts[1][2] }}</a></th></tr></thead>
+    {% set a, b = accounts[0][1], accounts[1][1] %}
+    <tr><th>Account number</th><td>#{{ a.id }}</td><td>#{{ b.id }}</td></tr>
+    <tr><th>Name</th><td>{{ a.name or "" }}</td><td>{{ b.name or "" }}</td></tr>
+    <tr><th>E-mail</th><td>{{ a.email or "" }}</td><td>{{ b.email or "" }}</td></tr>
+    <tr><th>Signs in through</th><td>{{ a.signs_in_through }}</td><td>{{ b.signs_in_through }}</td></tr>
+    <tr><th>Logins</th>
+      <td>{% for l in a.logins %}<code>{{ l }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="quiet">none</span>{% endfor %}</td>
+      <td>{% for l in b.logins %}<code>{{ l }}</code>{% if not loop.last %}<br>{% endif %}{% else %}<span class="quiet">none</span>{% endfor %}</td></tr>
+    <tr><th>Last signed in</th><td>{{ a.last_login|ago }}</td><td>{{ b.last_login|ago }}</td></tr>
+    <tr><th>Account made</th><td>{{ a.created|ago }}</td><td>{{ b.created|ago }}</td></tr>
+    <tr><th>Can change</th><td>{{ a.permissions }} item(s){% if a.administrator %}, <span class="pill warn">service administrator</span>{% endif %}</td>
+      <td>{{ b.permissions }} item(s){% if b.administrator %}, <span class="pill warn">service administrator</span>{% endif %}</td></tr>
+    <tr><th>Teams</th><td>{{ a.teams|join(", ") or "none" }}</td><td>{{ b.teams|join(", ") or "none" }}</td></tr>
+    <tr><th>Access tokens</th><td>{{ a.tokens }}</td><td>{{ b.tokens }}</td></tr>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Afterwards</h2>
+  <p>{{ accounts[1][2] }} can change {{ "everything (service administrator)" if a.administrator or b.administrator else "what both accounts could" }}{% if a.logins %}, and signs in with {{ (b.logins + a.logins)|length }} login(s){% endif %}.{% if not a.logins %} The left account has no login; nothing changes for how {{ target.label }} signs in.{% endif %}</p>
+  {% if source_held %}
+  <details><summary>What moves ({{ source_held|length }})</summary>{% with held=source_held %}{% include "_held.html" %}{% endwith %}</details>
+  {% endif %}
+  <form method="post" action="{{ url_for('ui.user_page', ident=source.id) }}" class="inline" data-confirm="Move everything from #{{ source.id }} to #{{ target.id }} and delete #{{ source.id }}?">{{ csrf_field() }}
+    <input type="hidden" name="action" value="merge"><input type="hidden" name="target_id" value="{{ target.id }}">
+    <button>Move access and delete #{{ source.id }}</button></form>
+  <a class="button secondary" href="{{ url_for('ui.user_merge_review', ident=target.id, target_id=source.id) }}">Swap: keep #{{ source.id }} instead</a>
+  <form method="post" action="{{ url_for('ui.user_page', ident=source.id) }}" class="inline">{{ csrf_field() }}
+    <input type="hidden" name="action" value="not-same"><input type="hidden" name="other_id" value="{{ target.id }}"><input type="hidden" name="next" value="{{ url_for('ui.user_page', ident=source.id) }}">
+    <button class="link">These are different people</button></form>
+</section>
+{% endblock %}

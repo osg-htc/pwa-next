@@ -685,6 +685,41 @@ def revoke_access(op, grant):
     op.s.delete(grant)
 
 
+def _account(user):
+    return "%s (#%d, %s)" % (user.label, user.id, authz.sign_in_label(user))
+
+
+def merge_accounts(op, source, target):
+    """Move everything `source` has (access, teams, logins, tokens) to `target`; `source` is deleted.
+
+    For one person with two accounts: typically an account from the previous
+    PWA, or one tied to a sign-in method no longer offered, moved to the
+    account they sign in with now.
+    """
+    op.need_admin("move access between accounts")
+    if source is None or target is None or source.id == target.id:
+        raise Invalid("Choose two different accounts.")
+    if source.id == op.user.id:
+        raise Invalid("You are signed in with %s, so it cannot be the one deleted. Move access the other way "
+                      "(into this account), or ask another service administrator." % _account(source))
+    label = _account(source)
+    moved = authz.merge_users(op.s, source, target)
+    op.audit("merge-user", object_type="user", label=target.label,
+             detail={"from": label, "to": _account(target), "permissions": moved["permissions"],
+                     "teams": moved["teams"], "logins": moved["logins"], "tokens": moved["tokens"],
+                     "administrator": moved["administrator"]})
+    return moved
+
+
+def mark_not_same_person(op, a, b):
+    op.need_admin("decide which accounts belong together")
+    if a is None or b is None or a.id == b.id:
+        raise Invalid("Choose two different accounts.")
+    authz.mark_not_same(op.s, a, b)
+    op.audit("not-same-person", object_type="user", label=a.label,
+             detail={"accounts": [_account(a), _account(b)]})
+
+
 def create_team(op, name, description=""):
     op.need_admin("create teams")
     name = (name or "").strip()

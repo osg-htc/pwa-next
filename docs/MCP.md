@@ -109,6 +109,7 @@ Looking (always offered):
 | `published_config` | The pSConfig JSON of a mesh or of a host's feed (large ones summarised unless `full` is set) |
 | `history` | Recent changes: who did what to which item |
 | `list_access` | Who holds which role, filtered by kind, item, person or team |
+| `account_matches` | Service administrators: pairs of accounts that look like one person's (same e-mail address or name), with which to keep |
 | `list_teams`, `team_info` | Teams; one team's members, managers and the access it holds |
 
 Changing (only for a token that can change things, or with `--allow-changes`; always within the
@@ -124,7 +125,7 @@ account's permissions):
 | Any group, test, archive or mesh | `clone_item` (a copied mesh's tasks start disabled), `delete_item` (refused while in use), `replace_everywhere` |
 | Publishing | `republish` |
 | Follow-up with sites | `record_site_contact`, `delete_site_contact` |
-| Access | `grant_access`, `revoke_access`, `create_team`, `change_team` (members and managers), `delete_team` |
+| Access | `grant_access`, `revoke_access`, `merge_accounts` (one person's two accounts become one; administrators), `create_team`, `change_team` (members and managers), `delete_team` |
 
 Each tool is marked read-only or not, and the destructive ones (deleting, removing a host or a grant) are
 marked as such. That lets assistants that ask before acting know which calls to ask about.

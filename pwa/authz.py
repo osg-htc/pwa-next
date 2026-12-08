@@ -17,6 +17,11 @@ A grant gives a *principal* (a person or a team) a *role* on a *scope*:
 Service administrators (User.is_admin) can do everything, including managing
 people and teams.  A team manager can add and remove that team's members.
 """
+import collections
+import datetime
+import re
+import unicodedata
+
 from . import models as m
 
 SCOPES = {"host": "Hosts", "hostgroup": "Host groups", "test": "Tests",
@@ -122,33 +127,47 @@ def grants_on(session, scope_type, obj=None):
 
 
 def merge_users(session, source, target):
-    """Move a placeholder account's grants and team memberships to a real one."""
+    """Move one account's access, teams, logins and tokens to another, then delete it.
+
+    Returns what moved, for History.
+    """
+    moved = {"permissions": 0, "teams": [], "logins": [], "tokens": 0,
+             "administrator": bool(source.is_admin and not target.is_admin)}
     for g in session.query(m.Grant).filter_by(principal_type="user", principal_id=source.id).all():
         scope = None
         if g.scope_id is not None:
             scope = session.get(m.SCOPE_MODELS[g.scope_type], g.scope_id)
         if g.scope_id is None or scope is not None:
             grant(session, target, g.role, g.scope_type, scope, by="merge")
+            moved["permissions"] += 1
         session.delete(g)
     have = {tm.team_id for tm in target.memberships}
     for tm in list(source.memberships):
         if tm.team_id not in have:
             target.memberships.append(m.TeamMember(team_id=tm.team_id, is_manager=tm.is_manager))
+            moved["teams"].append(tm.team.name)
+    # Tokens are the person's: without this the database would delete them with the account.
+    for tok in session.query(m.ApiToken).filter_by(user_id=source.id).all():
+        tok.user_id = target.id
+        moved["tokens"] += 1
     target.is_admin = target.is_admin or source.is_admin
+    if source.last_login and (target.last_login is None or source.last_login > target.last_login):
+        target.last_login = source.last_login
     # Logins that led to the absorbed account now lead to the target.
     subjects = [(i.subject, i.idp) for i in source.identities]
     if not source.is_placeholder:
-        subjects.append((source.subject, source.idp))
+        subjects.insert(0, (source.subject, source.idp))
+    moved["logins"] = [s for s, _ in subjects]
     if target.is_placeholder and subjects:
         # The target was only a placeholder: it takes over the real login.
         (target.subject, target.idp), subjects = subjects[0], subjects[1:]
         target.name, target.email = target.name or source.name, target.email or source.email
-        target.last_login = source.last_login
     session.flush()
     session.delete(source)
     session.flush()
     for subject, idp in subjects:
         session.add(m.UserIdentity(subject=subject, user_id=target.id, idp=idp))
+    return moved
 
 
 def _principal_active(session, ptype, pid):
@@ -197,19 +216,119 @@ def delete_user(session, user):
     return n
 
 
-def link_candidates(session):
-    """[(signed-in account, imported placeholder)] that share an e-mail address.
+# --------------------------------------------------------------------------
+# Telling accounts apart, and finding the ones that belong to one person
+# --------------------------------------------------------------------------
+
+NOT_SAME_KEY = "people.not-same-person"      # m.Setting: [[id, id], ...] an administrator said are different
+
+Match = collections.namedtuple("Match", "keep absorb reason")
+Match.__doc__ = """Two accounts that look like one person's.
+
+keep    the account the person signs in with now (never an imported placeholder)
+absorb  the other account, which holds access; merging moves that access to `keep`
+reason  "e-mail" (same address) or "name" (same name, different or missing address)
+"""
+
+
+def normal_name(text):
+    """A name for comparing: no accents, case or punctuation (“Babík, M.” ~ “babik m”)."""
+    t = unicodedata.normalize("NFKD", text or "")
+    t = "".join(c for c in t if not unicodedata.combining(c)).casefold()
+    return " ".join(re.sub(r"[^\w\s]", " ", t).split())
+
+
+def normal_email(text):
+    return (text or "").strip().lower()
+
+
+def holdings(session):
+    """{user id: {"permissions": n, "teams": n, "tokens": n}} for every account that has any."""
+    out = collections.defaultdict(lambda: {"permissions": 0, "teams": 0, "tokens": 0})
+    for (uid,) in session.query(m.Grant.principal_id).filter(m.Grant.principal_type == "user"):
+        out[uid]["permissions"] += 1
+    for (uid,) in session.query(m.TeamMember.user_id):
+        out[uid]["teams"] += 1
+    for tok in session.query(m.ApiToken):
+        if tok.active:
+            out[tok.user_id]["tokens"] += 1
+    return out
+
+
+def sign_in_label(user):
+    if user.is_placeholder:
+        return "imported from the previous PWA, no login"
+    return user.idp or "unknown"
+
+
+def describe_account(session, user, held=None):
+    """What an administrator needs to tell two accounts apart."""
+    held = (held if held is not None else holdings(session)).get(user.id) or {}
+    return {"id": user.id, "name": user.name, "email": user.email, "signs_in_through": sign_in_label(user),
+            "logins": ([] if user.is_placeholder else [user.subject]) + [i.subject for i in user.identities],
+            "permissions": held.get("permissions", 0), "administrator": bool(user.is_admin),
+            "teams": sorted(tm.team.name for tm in user.memberships),
+            "tokens": held.get("tokens", 0), "active": bool(user.active),
+            "created": user.created, "last_login": user.last_login}
+
+
+def _holds_something(user, held):
+    h = held.get(user.id) or {}
+    return bool(user.is_admin or h.get("permissions") or h.get("teams") or h.get("tokens"))
+
+
+def not_same_pairs(session):
+    row = session.get(m.Setting, NOT_SAME_KEY)
+    return {frozenset(p) for p in ((row.value if row else None) or []) if len(p) == 2}
+
+
+def mark_not_same(session, a, b):
+    """Record that two accounts belong to different people, so they are not proposed again."""
+    pairs = not_same_pairs(session) | {frozenset((a.id, b.id))}
+    row = session.get(m.Setting, NOT_SAME_KEY) or m.Setting(key=NOT_SAME_KEY)
+    row.value = sorted(sorted(p) for p in pairs)
+    session.add(row)
+
+
+def link_candidates(session, user=None):
+    """[Match] accounts that look like the same person's, most certain first.
+
+    A pair is proposed when an account someone signs in with shares an e-mail
+    address or a name with another account that holds access: an account
+    imported from the previous PWA, one tied to a sign-in method that is no
+    longer offered (a password, say), or one from another identity provider.
+    The account signed in with most recently keeps everything.
 
     These are only proposals.  An identity provider asserts the address, and a
     careless or hostile one could assert someone else's, so an administrator
-    confirms each link instead of it happening by itself.
+    confirms each link instead of it happening by itself.  With `user`, only
+    the pairs that include that account.
     """
-    placeholders = {}
-    for u in session.query(m.User).filter(m.User.subject.like("pwa:%"), m.User.active.is_(True)):
-        if u.email:
-            placeholders.setdefault(u.email.strip().lower(), []).append(u)
-    out = []
-    for u in session.query(m.User).filter(~m.User.subject.like("pwa:%"), m.User.email.isnot(None)):
-        for p in placeholders.get(u.email.strip().lower(), []):
-            out.append((u, p))
+    users = session.query(m.User).filter(m.User.active.is_(True)).order_by(m.User.id).all()
+    held = holdings(session)
+    skip = not_same_pairs(session)
+    by_email, by_name = collections.defaultdict(list), collections.defaultdict(list)
+    for u in users:
+        if normal_email(u.email):
+            by_email[normal_email(u.email)].append(u)
+        if normal_name(u.name):
+            by_name[normal_name(u.name)].append(u)
+    never = datetime.datetime.min
+    out, seen = [], set()
+    for u in users:
+        if u.is_placeholder:
+            continue
+        found = [(p, "e-mail") for p in by_email.get(normal_email(u.email), [])] + \
+                [(p, "name") for p in by_name.get(normal_name(u.name), [])]
+        for p, reason in found:
+            pair = frozenset((u.id, p.id))
+            if p.id == u.id or pair in seen or pair in skip or not _holds_something(p, held):
+                continue
+            if not p.is_placeholder and ((p.last_login or never), p.id) > ((u.last_login or never), u.id):
+                continue                       # p is the more recent login: the pair is proposed from its side
+            seen.add(pair)
+            out.append(Match(u, p, reason))
+    if user is not None:
+        out = [x for x in out if user.id in (x.keep.id, x.absorb.id)]
+    out.sort(key=lambda x: (x.reason != "e-mail", -((x.keep.last_login or never) - never).total_seconds()))
     return out
