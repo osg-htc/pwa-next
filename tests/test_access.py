@@ -234,10 +234,11 @@ def test_forms_work_despite_a_foreign_session_cookie(tmp_path):
     app, c, env = _oidc_app(tmp_path)
     base = "https://localhost"
     # A longer path makes the client send it before ours, as Marian's browser did.
-    try:
-        c.set_cookie("session", "someone-elses-cookie", domain="localhost", path="/reports")   # Werkzeug >= 2.3
-    except TypeError:
-        c.set_cookie("localhost", "session", "someone-elses-cookie", path="/reports")         # EL9 Werkzeug 2.0
+    import inspect
+    if "server_name" in inspect.signature(c.set_cookie).parameters:                         # EL9 Werkzeug 2.0
+        c.set_cookie("localhost", "session", "someone-elses-cookie", path="/reports")
+    else:                                                                                     # Werkzeug >= 2.3
+        c.set_cookie("session", "someone-elses-cookie", domain="localhost", path="/reports")
     page = c.get("/reports/follow-up", base_url=base, environ_base=env)
     assert page.status_code == 200
     if hasattr(c, "get_cookie"):

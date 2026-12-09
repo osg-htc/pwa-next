@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.11
+Version:        0.2.12
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,12 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Wed Dec 09 2026 Shawn McKee - 0.2.12-1
+- Session cookie named __Host-pwa-next outside dev mode: another cookie
+  called "session" made every form fail the CSRF check (#18).
+- A form that comes back as GET after an expired sign-in redirects to the
+  page with "That form was not saved" instead of a 405 (#18).
+
 * Tue Dec 08 2026 Shawn McKee - 0.2.11-1
 - Account linking (#17): the overview proposes accounts that share an
   e-mail address or name with a newer login, not only imported ones;
