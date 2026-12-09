@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import csrf_field %}
+{% from "macros.html" import csrf_field with context %}
 {% block title %}Follow-up with sites{% endblock %}
 {% block main %}
 <p class="crumbs"><a href="{{ url_for('ui.reports_page') }}">Reports</a> ›</p>

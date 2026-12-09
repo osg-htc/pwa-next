@@ -35,6 +35,35 @@ def test_record_a_step_and_see_it(app, db, as_user):
     assert db.query(m.SiteContact).count() == 2
 
 
+
+def test_follow_up_forms_carry_the_csrf_token(app, db, as_user):
+    """The forms must send the page's own token (2026-12-09: the macro was imported
+    without context, every token was empty and every form got 400 "session expired")."""
+    import re
+    _silent(db)
+    page = as_user("admin").get("/reports/follow-up").get_data(as_text=True)
+    page_token = re.search(r'data-csrf="([^"]+)"', page).group(1)
+    tokens = re.findall(r'name="_csrf" value="([^"]*)"', page)
+    assert tokens and set(tokens) == {page_token}
+
+
+def test_templates_import_csrf_field_with_context():
+    """csrf_field reads the "csrf" variable, which a macro only sees when imported with context."""
+    import pathlib
+    import re
+    folder = pathlib.Path(__file__).resolve().parents[1] / "pwa" / "web" / "templates"
+    if not folder.is_dir():                              # tests run against the installed package
+        import pwa.web
+        folder = pathlib.Path(pwa.web.__file__).parent / "templates"
+    bad = []
+    for t in sorted(folder.glob("*.html")):
+        text = t.read_text(encoding="utf-8")
+        if "csrf_field()" in text and t.name != "macros.html":
+            imports = re.findall(r"{%\s*from\s+\"macros\.html\"\s+import\s+([^%]*)%}", text)
+            if not any("csrf_field" in i and "with context" in i for i in imports):
+                bad.append(t.name)
+    assert bad == []
+
 def test_who_may_record_and_delete(app, db, as_user, give):
     _silent(db)
     alice, bob = as_user("alice"), as_user("bob")
