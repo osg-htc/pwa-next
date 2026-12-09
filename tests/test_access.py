@@ -213,3 +213,49 @@ def test_merging_two_real_logins_keeps_both_working(app, db):
     authz.merge_users(db, a, b)
     db.commit()
     assert db.get(m.UserIdentity, "u:alice").user_id == b.id
+
+
+def _oidc_app(tmp_path):
+    """An OIDC app configured as in production (not TESTING), reached over HTTPS."""
+    app = create_app({"AUTH": "oidc", "DATABASE_URL": "sqlite:///%s" % (tmp_path / "c.db"),
+                      "PUBLISH_DIR": str(tmp_path / "pub"), "SECRET_KEY": "k",
+                      "ADMINS": ["http://cilogon.org/serverA/users/1"]})
+    env = {"REMOTE_USER": "http://cilogon.org/serverA/users/1", "OIDC_CLAIM_name": "Ada"}
+    return app, app.test_client(), env
+
+
+def _csrf(page):
+    import re
+    return re.search(rb'data-csrf="([0-9a-f]+)"', page.data).group(1).decode()
+
+
+def test_forms_work_despite_a_foreign_session_cookie(tmp_path):
+    """A cookie called "session" from another site must not hide ours (2026-12-09)."""
+    app, c, env = _oidc_app(tmp_path)
+    base = "https://localhost"
+    # A longer path makes the client send it before ours, as Marian's browser did.
+    try:
+        c.set_cookie("session", "someone-elses-cookie", domain="localhost", path="/reports")   # Werkzeug >= 2.3
+    except TypeError:
+        c.set_cookie("localhost", "session", "someone-elses-cookie", path="/reports")         # EL9 Werkzeug 2.0
+    page = c.get("/reports/follow-up", base_url=base, environ_base=env)
+    assert page.status_code == 200
+    if hasattr(c, "get_cookie"):
+        ours = c.get_cookie("__Host-pwa-next", domain="localhost")
+    else:
+        ours = next((ck for ck in c.cookie_jar if ck.name == "__Host-pwa-next"), None)
+    assert ours is not None and ours.secure
+    r = c.post("/reports/follow-up/contacts", base_url=base, environ_base=env,
+               data={"_csrf": _csrf(page), "site": "Nowhere", "status": "asked"})
+    assert r.status_code == 302                      # the CSRF check passed (no 400)
+
+
+def test_form_replayed_as_get_after_sign_in_explains(tmp_path):
+    """After an expired sign-in the browser comes back with GET: say the form was not saved."""
+    app, c, env = _oidc_app(tmp_path)
+    base = "https://localhost"
+    r = c.get("/reports/follow-up/contacts", base_url=base, environ_base=env)
+    assert r.status_code == 302 and r.headers["Location"].endswith("/reports/follow-up")
+    page = c.get("/reports/follow-up", base_url=base, environ_base=env)
+    assert b"That form was not saved" in page.data
+    assert c.get("/reports/follow-up/contacts", base_url=base).status_code == 401   # nobody signed in
