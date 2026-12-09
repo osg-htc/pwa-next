@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.12
+Version:        0.2.13
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,10 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Wed Dec 09 2026 Shawn McKee - 0.2.13-1
+- Follow-up page: the Record and Delete forms send the CSRF token (it was
+  empty since 0.2.4, so every submission from the browser got 400) (#19).
+
 * Wed Dec 09 2026 Shawn McKee - 0.2.12-1
 - Session cookie named __Host-pwa-next outside dev mode: another cookie
   called "session" made every form fail the CSRF check (#18).
