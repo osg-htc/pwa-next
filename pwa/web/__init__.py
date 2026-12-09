@@ -3,7 +3,7 @@ import datetime
 import os
 import secrets
 
-from flask import Flask, abort, g, redirect, request, session as cookie, url_for
+from flask import Flask, abort, flash, g, redirect, request, session as cookie, url_for
 
 from .. import authz, branding, config, db
 from .. import models as m
@@ -23,6 +23,16 @@ def create_app(overrides=None):
     app.secret_key = cfg["SECRET_KEY"] or secrets.token_hex(32)
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
+    if cfg["AUTH"] != "dev" and not cfg.get("TESTING"):
+        # Our own cookie name, with the __Host- prefix: browsers only accept such a cookie from
+        # this host over HTTPS with Path=/ and no Domain, so no other site can set one with the
+        # same name.  With Flask's default name, "session", a cookie of that name set for a
+        # whole parent domain (or left by an earlier application on this host) can reach us
+        # first; Werkzeug then reads that one, the CSRF token is never found, and every form
+        # fails with "Your session expired" (production, 2026-12-09).
+        app.config["SESSION_COOKIE_NAME"] = "__Host-pwa-next"
+        app.config["SESSION_COOKIE_SECURE"] = True
+        app.config["SESSION_COOKIE_PATH"] = "/"
     app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024        # largest form post (logo upload)
 
     if cfg["DATABASE_URL"].startswith("sqlite:///"):
@@ -126,6 +136,28 @@ def create_app(overrides=None):
 
     from werkzeug.exceptions import Forbidden
     from .. import ops
+
+    @app.errorhandler(405)
+    def _form_replayed_as_get(exc):
+        """A GET to an address that only takes form posts.
+
+        This is what a form submission turns into when the sign-in had expired: Apache sends the
+        browser to CILogon, and on the way back the browser asks for the same address with GET,
+        without the form.  Say so and go to the nearest page instead of a bare 405.
+        """
+        if request.method != "GET" or g.get("user") is None:
+            return exc
+        adapter = app.url_map.bind_to_environ(request.environ)
+        path = request.path.rstrip("/")
+        while path:
+            path = path.rsplit("/", 1)[0]
+            try:
+                adapter.match(path or "/", method="GET")
+                break
+            except Exception:
+                continue
+        flash("That form was not saved: your sign-in had expired. Please fill it in and send it again.", "error")
+        return redirect(path or "/")
 
     @app.errorhandler(ops.Denied)
     def _denied(e):          # a permission check in pwa.ops: the same page as abort(403, ...)
