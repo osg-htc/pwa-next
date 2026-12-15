@@ -152,3 +152,58 @@ def test_address_only_registration_joins_the_one_host_with_that_address(app, db)
     summary = lookup.sync(db, records, hosts, resolve=resolve, forward=forward)
     assert summary["created"] == ["192.0.2.80"]        # ambiguous: a separate entry, as before
     assert db.query(m.Host).filter_by(hostname="192.0.2.70").count() == 0
+
+
+def iface(uri, *addresses):
+    return {"type": ["interface"], "uri": uri, "interface-name": ["eth0"], "interface-addresses": list(addresses)}
+
+
+def listed(db, name):
+    return [a["address"] for a in db.query(m.Host).filter_by(hostname=name).one().addresses]
+
+
+def test_addresses_come_from_the_interface_the_host_goes_by(app, db):
+    """One server, two interfaces: each host record names one address and lists both interfaces."""
+    both = {"host-net-interfaces": ["lookup/interface/1", "lookup/interface/2"]}
+    hosts = [dict(host("lookup/host/1", ["192.0.2.97", "bw.example.org"]), **both),
+             dict(host("lookup/host/2", ["192.0.2.101", "lat.example.org"]), **both)]
+    lookup.add_interface_addresses(hosts, [iface("lookup/interface/1", "2001:db8:1::2", "192.0.2.97"),
+                                           iface("lookup/interface/2", "192.0.2.101", "2001:db8:2::2")])
+    records = [svc("lookup/host/1", "https://bw.example.org/pscheduler"),
+               svc("lookup/host/2", "https://lat.example.org/pscheduler")]
+    lookup.sync(db, records, hosts, resolve=resolve, forward=forward)
+    assert listed(db, "bw.example.org") == ["192.0.2.97", "2001:db8:1::2"]
+    assert listed(db, "lat.example.org") == ["192.0.2.101", "2001:db8:2::2"]
+    assert db.query(m.Host).filter_by(hostname="bw.example.org").one().addresses[1]["family"] == 6
+    assert lookup.sync(db, records, hosts, resolve=resolve, forward=forward)["updated"] == 0
+
+
+def test_interface_addresses_that_are_not_used(app, db):
+    h = dict(host("lookup/host/1", ["named.example.org"]), **{"host-net-interfaces": ["lookup/interface/1"]})
+    lookup.add_interface_addresses([h], [iface("lookup/interface/1", "fe80::1", "172.17.0.1", "named.example.org",
+                                               "2001:db8::7", "2001:DB8::7")])
+    assert lookup.describe({}, h)["addresses"] == [{"address": "2001:db8::7", "family": 6}]     # the only interface
+    h["host-net-interfaces"] = ["lookup/interface/1", "lookup/interface/2", "lookup/interface/expired"]
+    h["host-name"] = ["other.example.org"]
+    lookup.add_interface_addresses([h], [iface("lookup/interface/1", "2001:db8::7"),
+                                         iface("lookup/interface/2", "2001:db8::8")])
+    assert lookup.describe({}, h)["addresses"] == []                                # no telling which is its own
+
+
+def test_an_older_registration_does_not_drop_addresses(app, db):
+    """The same host registered twice: the interface record of the older one has expired."""
+    new = dict(host("lookup/host/1", ["192.0.2.5"]), **{"host-net-interfaces": ["lookup/interface/1"]})
+    old = dict(host("lookup/host/2", ["192.0.2.5"]), **{"host-net-interfaces": ["lookup/interface/gone"]})
+    lookup.add_interface_addresses([new, old], [iface("lookup/interface/1", "192.0.2.5", "2001:db8::5")])
+    records = [svc(u, "https://twice.example.org/pscheduler") for u in ("lookup/host/1", "lookup/host/2")]
+    lookup.sync(db, records, [new, old], resolve=resolve, forward=forward)
+    assert listed(db, "twice.example.org") == ["192.0.2.5", "2001:db8::5"]
+
+
+def test_fetch_joins_the_three_record_types(monkeypatch):
+    answers = {"service": [svc("lookup/host/1", "https://ps.example.org/pscheduler")],
+               "host": [dict(host("lookup/host/1", ["192.0.2.5"]), **{"host-net-interfaces": ["lookup/interface/1"]})],
+               "interface": [iface("lookup/interface/1", "192.0.2.5", "2001:db8::5")]}
+    monkeypatch.setattr(lookup, "_query", lambda url, must, timeout=60: answers[must[0]["term"]["type"]])
+    services_, hosts = lookup.fetch("http://ls.example.org/_search")
+    assert len(services_) == 1 and hosts[0]["interface-addresses"] == ["192.0.2.5", "2001:db8::5"]
