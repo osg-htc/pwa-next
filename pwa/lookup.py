@@ -1,8 +1,8 @@
 """Keep the host inventory in step with the perfSONAR Lookup Service.
 
-Two queries against the Lookup Service's search endpoint (every live
-pScheduler service, every live host record) are joined in memory, and each
-host is created or refreshed by name.  A host that stops registering is not
+Three queries against the Lookup Service's search endpoint (every live
+pScheduler service, host record and interface record) are joined in memory,
+and each host is created or refreshed by name.  A host that stops registering is not
 deleted: its `last_seen` simply stops moving, and the UI flags it.
 
 This is the only module that knows the Lookup Service's record format, which
@@ -21,6 +21,10 @@ from . import models as m
 DEFAULT_URL = "http://35.223.142.206/lookup/_search"    # what perfSONAR 5.2.6 itself uses
 INFO_PREFIXES = ("host-", "pshost-", "location-")
 INFO_SKIP = {"host-administrators", "host-net-interfaces", "host-name"}
+# Interface addresses that say nothing about how to reach a host from elsewhere.
+LOCAL_NETWORKS = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
+    "::1/128", "fe80::/10", "fc00::/7")]
 
 
 def _query(url, must, timeout=60):
@@ -39,7 +43,33 @@ def fetch(url=DEFAULT_URL):
     services = _query(url, [{"term": {"type": "service"}},
                             {"term": {"service-type.keyword": "pscheduler"}}])
     hosts = _query(url, [{"term": {"type": "host"}}])
+    add_interface_addresses(hosts, _query(url, [{"term": {"type": "interface"}}]))
     return services, hosts
+
+
+def _bare(text):
+    return str(text).strip().strip("[]").lower()
+
+
+def add_interface_addresses(hosts, interfaces):
+    """Give each host record the addresses of the interface it goes by ("interface-addresses").
+
+    A host record names only the host's primary address, so a dual-stack host
+    looks IPv4-only; its interface records have every address.  A server with
+    several interfaces registers one host record per interface, each listing
+    all of the server's interfaces: only those that hold a name or address of
+    the host record itself count, so one host does not get its neighbour's
+    addresses.  When none does, a single interface is still taken.
+    """
+    by_uri = {_first(i, "uri"): i for i in interfaces if _first(i, "uri")}
+    for h in hosts:
+        found = [[_bare(a) for a in by_uri[u].get("interface-addresses") or [] if a]
+                 for u in dict.fromkeys(h.get("host-net-interfaces") or []) if u in by_uri]
+        names = {_bare(n) for n in h.get("host-name") or [] if n}
+        own = [addresses for addresses in found if names.intersection(addresses)]
+        if not own and len(found) == 1:
+            own = found
+        h["interface-addresses"] = list(dict.fromkeys(a for addresses in own for a in addresses))
 
 
 # --------------------------------------------------------------------------
@@ -208,10 +238,14 @@ def forward_dns(names, workers=48):
 def describe(service, host):
     """Inventory fields for one registered pScheduler service."""
     host = host or {}
-    addresses = []
-    for n in host.get("host-name") or []:
-        if n and _is_ip(n):
-            addresses.append({"address": n, "family": ipaddress.ip_address(n).version})
+    addresses = [{"address": n, "family": ipaddress.ip_address(n).version}
+                 for n in host.get("host-name") or [] if n and _is_ip(n)]
+    known = {ipaddress.ip_address(a["address"]) for a in addresses}
+    for n in host.get("interface-addresses") or []:
+        ip = ipaddress.ip_address(n) if _is_ip(n) else None
+        if ip and ip not in known and not any(ip in net for net in LOCAL_NETWORKS):
+            known.add(ip)
+            addresses.append({"address": n, "family": ip.version})
     info = {}
     for key, value in host.items():
         if key in INFO_SKIP or not key.startswith(INFO_PREFIXES):
@@ -295,6 +329,8 @@ def sync(session, services, hosts, now=None, dry_run=False, resolve=reverse_dns,
             merged = dict(before) if not host else {k: (v if v else before.get(k)) for k, v in fields.items()}
             for k in ("capabilities", "communities"):        # lists: everything either registration lists
                 merged[k] = sorted(set(fields.get(k) or []) | set(before.get(k) or []))
+            merged["addresses"] = list(fields.get("addresses") or [])
+            merged["addresses"] += [a for a in before.get("addresses") or [] if a not in merged["addresses"]]
             if host and before.get("info"):                  # later registration wins, but never blanks
                 merged["info"] = dict(before["info"], **(fields.get("info") or {}))
             fields = merged
