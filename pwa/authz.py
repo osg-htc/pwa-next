@@ -91,6 +91,11 @@ class Access:
                 return True
         return False
 
+    def can_change_something(self):
+        """A service administrator, or someone holding any grant (their own or a team's)."""
+        user = self.user
+        return bool(user is not None and user.active and (user.is_admin or self.grants()))
+
     def can_manage_team(self, team):
         if self.user is None:
             return False

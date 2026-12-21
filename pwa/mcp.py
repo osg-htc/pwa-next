@@ -985,6 +985,8 @@ def t_replace_everywhere(ctx, kind, old, new):
 
 
 def t_republish(ctx):
+    if not ctx.access.can_change_something():
+        raise ToolError("Only people who can change part of the configuration can publish it again.")
     return ctx.finish({"republished": True})
 
 

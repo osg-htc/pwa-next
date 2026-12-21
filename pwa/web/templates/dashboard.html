@@ -66,6 +66,6 @@
   <h2>Publishing</h2>
   <p>Every change is published straight away. Last change to a published file: <b>{{ last_published|ago }}</b>.
      Toolkits read <code>{{ public_url }}/auto/&lt;hostname&gt;</code> or <code>{{ public_url }}/config/&lt;mesh&gt;</code>.</p>
-  <form method="post" action="{{ url_for('ui.publish_all') }}">{{ csrf_field() }}<button class="secondary">Publish everything again now</button></form>
+  {% if access.can_change_something() %}<form method="post" action="{{ url_for('ui.publish_all') }}">{{ csrf_field() }}<button class="secondary">Publish everything again now</button></form>{% endif %}
 </section>
 {% endblock %}

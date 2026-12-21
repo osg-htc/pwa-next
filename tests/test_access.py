@@ -260,3 +260,13 @@ def test_form_replayed_as_get_after_sign_in_explains(tmp_path):
     page = c.get("/reports/follow-up", base_url=base, environ_base=env)
     assert b"That form was not saved" in page.data
     assert c.get("/reports/follow-up/contacts", base_url=base).status_code == 401   # nobody signed in
+
+
+def test_publish_again_needs_some_right_to_change(app, as_user, give, db):
+    alice, bob, admin = as_user("alice"), as_user("bob"), as_user("admin")
+    give("bob", "contributor", "hostgroup", app.ids["g1"])
+    assert b"Publish everything again now" not in alice.get("/").data
+    assert alice.post("/publish").status_code == 403
+    assert b"Publish everything again now" in bob.get("/").data
+    assert bob.post("/publish").status_code == 302
+    assert admin.post("/publish").status_code == 302
