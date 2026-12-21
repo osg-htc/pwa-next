@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.15
+Version:        0.2.16
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,11 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Mon Dec 21 2026 Shawn McKee - 0.2.16-1
+- "Publish everything again now" and the MCP republish tool need a service
+  administrator or someone holding any grant; others no longer see the
+  button (#22).
+
 * Mon Dec 21 2026 Shawn McKee - 0.2.15-1
 - People's accounts (e-mail addresses, logins, sign-in times) are shown only
   to service administrators and to the person: People list and other people's
