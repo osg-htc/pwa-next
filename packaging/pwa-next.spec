@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.14
+Version:        0.2.15
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,13 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Mon Dec 21 2026 Shawn McKee - 0.2.15-1
+- People's accounts (e-mail addresses, logins, sign-in times) are shown only
+  to service administrators and to the person: People list and other people's
+  pages are administrators-only, pickers search by name or a full address and
+  show no addresses, team pages and History hide account details from others,
+  MCP history and person hints follow the same rules (#21).
+
 * Tue Dec 15 2026 Shawn McKee - 0.2.14-1
 - Lookup sync: hosts show every registered address, read from their interface
   records; dual-stack hosts looked IPv4-only (#20).
