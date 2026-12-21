@@ -530,8 +530,11 @@ def t_history(ctx, limit=20, text=None):
     if text:
         like = "%" + text.replace("%", r"\%") + "%"
         q = q.filter(m.AuditLog.object_label.ilike(like, escape="\\") | m.AuditLog.actor.ilike(like, escape="\\"))
+    # Details of changes to accounts hold login identifiers: service administrators only.
     return {"entries": [{"at": _iso(e.at), "who": e.actor, "action": e.action, "what": e.object_label,
-                         "kind": e.object_type, "detail": e.detail} for e in q.limit(limit)]}
+                         "kind": e.object_type,
+                         "detail": e.detail if e.object_type != "user" or ctx.user.is_admin else None}
+                        for e in q.limit(limit)]}
 
 
 # --------------------------------------------------------------------------
@@ -574,7 +577,8 @@ def _team(session, name):
 
 def _person(session, key):
     """A person by e-mail address, login or name."""
-    return _find(session, m.User, key, fields=("email", "subject", "name"), kind="person")
+    # Near-miss hints come from the first field: names, never e-mail addresses.
+    return _find(session, m.User, key, fields=("name", "email", "subject"), kind="person")
 
 
 KIND_SCOPE = {"group": "hostgroup", "test": "test", "archive": "archive", "mesh": "mesh", "host": "host"}

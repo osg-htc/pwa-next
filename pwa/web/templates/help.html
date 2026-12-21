@@ -43,7 +43,7 @@
   <h3>Change how often a test runs, or its options</h3>
   <p>Edit the test. Its page lists every mesh and task that uses it; all of them change. To change only one mesh, make a copy of the test and point that mesh's task at the copy.</p>
   <h3>Give someone access</h3>
-  <p>People appear under <a href="{{ url_for('ui.access') }}">People</a> after they have signed in once. Give access on an item's own page (“Who can change this”), or for every item of a kind under People. Teams let you give a whole group of people access in one step.</p>
+  <p>People can be given access after they have signed in once. Give access on an item's own page (“Who can change this”): type part of their name, or their full e-mail address. Service administrators can also give access to every item of a kind, under People. Teams let you give a whole group of people access in one step.</p>
   <h3>Remove someone</h3>
   <p>Service administrators open the person under <a href="{{ url_for('ui.access') }}">People</a>. Untick “May sign in” to stop them for now (everything comes back if you tick it again), or use “Delete account” to remove the account and its access for good. The page first lists anything nobody else could change afterwards. For accounts imported from the previous PWA, “Move this account's access” hands their access to another account instead.</p>
   <h3>Give people back their access from before</h3>
@@ -53,7 +53,7 @@
 <section class="card">
   <h2>Who can change what</h2>
   <table class="plain">
-    <tr><td><b>Anyone signed in</b></td><td>can look at everything.</td></tr>
+    <tr><td><b>Anyone signed in</b></td><td>can look at the whole configuration, the reports and the history. Only service administrators see the list of people and their accounts.</td></tr>
     <tr><td><b>Contributor</b> (host groups)</td><td>can add and remove hosts.</td></tr>
     <tr><td><b>Editor</b></td><td>can change the item.</td></tr>
     <tr><td><b>Owner</b></td><td>can change and delete it, and decide who else has access. Whoever creates something owns it.</td></tr>
