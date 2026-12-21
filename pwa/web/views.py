@@ -170,7 +170,11 @@ def _account_hints(users, shared=frozenset()):
     """[(user, hint)]: enough to tell same-named accounts apart in a picker.
 
     The account number leads the hint unless the label already carries it (names in `shared`).
+    Only service administrators see e-mail addresses, permissions and sign-in times.
     """
+    if not g.user.is_admin:
+        return [(u, " · ".join(([] if authz.normal_name(u.name) in shared else ["#%d" % u.id]) +
+                               [authz.sign_in_label(u)])) for u in users]
     held = authz.holdings(g.db)
     ago = current_app.jinja_env.filters["ago"]
     out = []
@@ -232,7 +236,10 @@ def suggest(kind):
                 q = q.filter(m.User.id == int(w[1:]))
                 continue
             like = "%" + w + "%"
-            q = q.filter(or_(m.User.name.ilike(like), m.User.email.ilike(like), m.User.subject.ilike(like)))
+            if g.user.is_admin:
+                q = q.filter(or_(m.User.name.ilike(like), m.User.email.ilike(like), m.User.subject.ilike(like)))
+            else:                                 # others find people by name, or by their full address
+                q = q.filter(or_(m.User.name.ilike(like), func.lower(m.User.email) == w))
         found = q.filter(m.User.active.is_(True)).order_by(m.User.name, m.User.id).limit(30).all()
         if request.args.get("not"):
             found = [u for u in found if str(u.id) != request.args.get("not")]
@@ -1130,6 +1137,9 @@ def reports_between():
 
 @ui.route("/access")
 def access():
+    if not g.user.is_admin:
+        abort(403, "Only service administrators can see the list of people. "
+                   "Your own account is under your name, top right.")
     users = g.db.query(m.User).order_by(m.User.name).all()
     teams = g.db.query(m.Team).order_by(m.Team.name).all()
     wide = {scope: [(gr, p) for gr, p in authz.grants_on(g.db, scope) if gr.scope_id is None]
@@ -1241,6 +1251,8 @@ def _describe(grants):
 def user_page(ident):
     person = find(m.User, ident)
     own_page = person.id == g.user.id
+    if not (own_page or g.user.is_admin):
+        abort(403, "Only service administrators can see other people's accounts.")
     new_token = None
     if request.method == "POST":
         action = request.form.get("action")

@@ -2,8 +2,9 @@
 
 Identity comes from the federation (CILogon, which also carries eduGAIN
 identity providers); this module only decides what a signed-in person may
-change.  Everything is readable by any signed-in user, since the result is
-published to the world anyway.
+change.  The configuration is readable by any signed-in user, since the result
+is published to the world anyway.  People's accounts (e-mail addresses, logins,
+sign-in times) are shown only to service administrators and to the person.
 
 A grant gives a *principal* (a person or a team) a *role* on a *scope*:
 

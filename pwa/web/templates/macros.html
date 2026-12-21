@@ -63,7 +63,7 @@
     {% for gr, p in grants %}
     <tr>
       <td>{% if gr.principal_type == "team" %}<a href="{{ url_for('ui.team', ident=p.id) }}">{{ p.name }}</a> <span class="pill">team</span>
-          {% else %}<a href="{{ url_for('ui.user_page', ident=p.id) }}">{{ p.label }}</a>{% endif %}</td>
+          {% elif user.is_admin or p.id == user.id %}<a href="{{ url_for('ui.user_page', ident=p.id) }}">{{ p.label }}</a>{% else %}{{ p.label }}{% endif %}</td>
       <td>{{ gr.role }} <span class="quiet">— can {{ role_help[gr.role] }}</span></td>
       <td class="quiet">{% if gr.scope_id is none %}applies to all {{ scopes[scope_type]|lower }}{% endif %}</td>
       <td class="actions">{% if can_grant and gr.scope_id is not none or user.is_admin %}

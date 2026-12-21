@@ -25,9 +25,9 @@
         ("ui.hosts", "Hosts", ("ui.host",)),
         ("ui.archives", "Archives", ("ui.archive",)),
         ("ui.reports_page", "Reports", ("ui.reports",)),
-        ("ui.access", "People", ("ui.access", "ui.team", "ui.user")),
+        ("ui.access", "People", ("ui.access", "ui.team", "ui.user")) if user.is_admin else None,
         ("ui.audit_log", "History", ("ui.audit",)),
-        ("ui.help_page", "Help", ("ui.help", "ui.test_type"))] %}
+        ("ui.help_page", "Help", ("ui.help", "ui.test_type"))]|reject("none") %}
     <a href="{{ url_for(endpoint) }}" {% if here.startswith(prefix) %}class="here"{% endif %}>{{ label }}</a>
     {% endfor %}
   </nav>
