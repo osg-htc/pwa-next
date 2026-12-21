@@ -320,3 +320,9 @@ def test_site_follow_up_entries(app, db):
     assert ok(admin, "delete_site_contact", entry_id=entry)["site"] == "Site Q"
     assert db.query(m.SiteContact).count() == 0
     assert "No follow-up entry" in err(admin, "delete_site_contact", entry_id=entry)
+
+
+def test_republish_needs_some_right_to_change(app, give):
+    assert "Only people who can change" in err(server(app, "u:alice"), "republish")
+    give("alice", "editor", "test", app.ids["test"])
+    assert ok(server(app, "u:alice"), "republish")["published"]["files_written"] >= 0

@@ -147,6 +147,8 @@ def audit_log():
 
 @ui.route("/publish", methods=["POST"])
 def publish_all():
+    if not g.access.can_change_something():
+        abort(403, "Only people who can change part of the configuration can publish it again.")
     result = publish_now(current_app, g.db)
     flash("Published: %d file(s) updated, %d unchanged, %d held back." % (
         result["written"], result["unchanged"], len(result["failed"])), "ok")
