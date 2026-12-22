@@ -316,7 +316,7 @@ def test_site_follow_up_entries(app, db):
     r = ok(admin, "record_site_contact", site="Site Q", status="asked", via="e-mail", note="first try")
     entry = r["recorded"]["entry_id"]
     assert "published" not in r
-    assert "Only the person" in err(server(app, "u:bob"), "delete_site_contact", entry_id=entry)
+    assert "Only a service administrator" in err(server(app, "u:bob"), "delete_site_contact", entry_id=entry)
     assert ok(admin, "delete_site_contact", entry_id=entry)["site"] == "Site Q"
     assert db.query(m.SiteContact).count() == 0
     assert "No follow-up entry" in err(admin, "delete_site_contact", entry_id=entry)

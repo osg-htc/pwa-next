@@ -6,7 +6,7 @@
     <td>{{ e.actor }}</td>
     <td><b>{{ e.action }}</b></td>
     <td>{% if e.object_type %}<span class="quiet">{{ e.object_type }}</span> {% endif %}{{ e.object_label or "" }}</td>
-    <td class="detail">{% if e.detail and (e.object_type != "user" or user.is_admin) %}<details><summary>details</summary><pre>{{ e.detail|tojson(indent=2) }}</pre></details>{% endif %}</td>
+    <td class="detail">{% if e.detail and (e.object_type not in ("user", "site") or user.is_admin) %}<details><summary>details</summary><pre>{{ e.detail|tojson(indent=2) }}</pre></details>{% endif %}</td>
   </tr>
   {% else %}
   <tr><td class="quiet">No changes recorded yet.</td></tr>
