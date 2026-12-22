@@ -270,3 +270,15 @@ def test_publish_again_needs_some_right_to_change(app, as_user, give, db):
     assert b"Publish everything again now" in bob.get("/").data
     assert bob.post("/publish").status_code == 302
     assert admin.post("/publish").status_code == 302
+
+
+def test_overview_counts_quiet_hosts_in_enabled_tasks(app, as_user, db):
+    import datetime
+    long_ago = datetime.datetime.utcnow() - datetime.timedelta(days=400)
+    for name in ("a", "c"):            # a: in the demo mesh's task; c: only in a group no task uses
+        db.query(m.Host).filter_by(hostname=name + ".example.org").one().last_seen = long_ago
+    db.query(m.Host).filter_by(hostname="b.example.org").one().last_seen = datetime.datetime.utcnow()
+    db.commit()
+    page = as_user("alice").get("/").get_data(as_text=True)
+    assert "1 host(s) in enabled tasks" in page and ">a.example.org</a>" in page
+    assert ">c.example.org</a>" not in page and "Also quiet: 1 host(s)" in page
