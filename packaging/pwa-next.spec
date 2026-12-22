@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.17
+Version:        0.2.18
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,11 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Tue Dec 22 2026 Shawn McKee - 0.2.18-1
+- Overview: "hosts gone quiet" lists hosts in enabled tasks (as Reports and
+  Follow-up do, including hosts never seen), links to Follow-up, and only
+  counts quiet members of groups no enabled task uses (#24).
+
 * Mon Dec 21 2026 Shawn McKee - 0.2.17-1
 - Follow-up with sites: statuses, entries, notes and references are seen,
   recorded and deleted by service administrators only (page, CSV, MCP report
