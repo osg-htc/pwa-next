@@ -132,6 +132,10 @@ class Server:
     def __init__(self, session_factory, cfg, login=None, allow_changes=False, user_id=None, via="MCP"):
         """Act as the account named by `login` (stdio) or, when user_id is given, as that account (HTTP)."""
         self.Session, self.cfg, self.allow_changes, self.via = session_factory, cfg, allow_changes, via
+        # On stdio the login, not the account id, decides who the server is: it is looked up
+        # again on every call, so a server still running when its account is merged into
+        # another one follows the login to the account that now holds it.
+        self.login = None if user_id is not None else login
         if user_id is None:
             s = self.Session()
             try:
@@ -147,6 +151,15 @@ class Server:
         login = (login or "").strip()
         if not login:
             raise SystemExit("pwa mcp: say which account to act as (--as <login>)")
+        user, problem = Server._find_user(s, login)
+        if user is None:
+            raise SystemExit("pwa mcp: " + problem)
+        return user
+
+    @staticmethod
+    def _find_user(s, login):
+        """The account `login` leads to now, as (user, None), or (None, why not)."""
+        login = (login or "").strip()
         user = s.query(m.User).filter_by(subject=login).one_or_none()
         if user is None:
             alias = s.get(m.UserIdentity, login)
@@ -155,15 +168,28 @@ class Server:
             found = s.query(m.User).filter(m.User.email.ilike(login)).all()
             real = [u for u in found if not u.is_placeholder]
             if len(real) > 1:
-                raise SystemExit("pwa mcp: more than one account uses %s; give its login instead" % login)
+                return None, "more than one account uses %s; give its login instead" % login
             user = real[0] if real else None
         if user is None:
-            raise SystemExit("pwa mcp: no account %r (it appears after its first sign-in on the web)" % login)
+            return None, "no account %r (it appears after its first sign-in on the web)" % login
         if user.is_placeholder:
-            raise SystemExit("pwa mcp: %r is an imported account not yet tied to a login" % login)
+            return None, "%r is an imported account not yet tied to a login" % login
         if not user.active:
-            raise SystemExit("pwa mcp: the account %s is disabled" % user.label)
-        return user
+            return None, "the account %s is disabled" % user.label
+        return user, None
+
+    def _user(self, s):
+        """The account to act as for this call, as (user, None), or (None, why not)."""
+        if self.login is None:
+            user = s.get(m.User, self.user_id)
+            if user is None or not user.active:
+                return None, "This account has been removed or disabled."
+            return user, None
+        user, problem = self._find_user(s, self.login)
+        if user is None:
+            return None, "Cannot act as %s now: %s." % (self.login, problem)
+        self.user_id = user.id
+        return user, None
 
     # -- JSON-RPC -------------------------------------------------------------
 
@@ -200,8 +226,9 @@ class Server:
         version = asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
         s = self.Session()
         try:
-            user = s.get(m.User, self.user_id)
-            who = "%s%s" % (user.label, ", service administrator" if user.is_admin else "")
+            user, problem = self._user(s)
+            who = ("%s%s" % (user.label, ", service administrator" if user.is_admin else "") if user
+                   else "%s (%s)" % (self.login, problem))
         finally:
             s.close()
         mode = ("Changes are allowed, within this account's permissions."
@@ -223,9 +250,9 @@ class Server:
         dry_run = bool(args.pop("dry_run", False)) if tool["changes"] else False
         s = self.Session()
         try:
-            user = s.get(m.User, self.user_id)
-            if user is None or not user.active:
-                return _result({"error": "This account has been removed or disabled."}, error=True)
+            user, problem = self._user(s)
+            if user is None:
+                return _result({"error": problem}, error=True)
             ctx = Context(s, self.cfg, user, via=self.via, dry_run=dry_run)
             try:
                 out = tool["fn"](ctx, **args)

@@ -156,6 +156,40 @@ def test_who_the_server_acts_as(app, db):
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})["result"]["instructions"]
 
 
+def test_stdio_server_follows_its_login_after_a_merge(app, db):
+    """A server started with --as keeps working when that account is merged into another."""
+    from pwa import authz
+    db.add_all([m.User(subject="u:old", name="Old Shawn", is_admin=True),
+                m.User(subject="u:new", name="New Shawn", is_admin=True)])
+    db.commit()
+    srv = server(app, "u:old", changes=True)
+    assert not call(srv, "overview").get("isError")
+
+    old, new = (db.query(m.User).filter_by(subject=s).one() for s in ("u:old", "u:new"))
+    authz.merge_users(db, old, new)
+    db.commit()
+    res = call(srv, "create_host", hostname="after-merge.example.org")
+    assert not res.get("isError"), res
+    entry = db.query(m.AuditLog).filter_by(object_label="after-merge.example.org").one()
+    assert entry.actor.startswith("New Shawn")
+
+    # Disabled stays refused, and works again once re-enabled.
+    new = db.query(m.User).filter_by(subject="u:new").one()
+    new.active = False
+    db.commit()
+    res = call(srv, "overview")
+    assert res.get("isError") and "disabled" in res["structuredContent"]["error"]
+    new.active = True
+    db.commit()
+    assert not call(srv, "overview").get("isError")
+
+    # Deleted with no account taking over the login: a clear refusal.
+    db.delete(new)
+    db.commit()
+    res = call(srv, "overview")
+    assert res.get("isError") and "no account 'u:old'" in res["structuredContent"]["error"]
+
+
 def test_stdio_transport(app):
     srv = server(app)
     lines = "\n".join([
