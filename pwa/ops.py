@@ -787,15 +787,9 @@ def delete_team(op, team):
 # follow-up with sites
 # --------------------------------------------------------------------------
 
-def _wrote(user, created_by):
-    """Was a follow-up entry recorded by this person (on the web or through MCP)?"""
-    label = user.label
-    return created_by == label or (created_by or "").startswith(label + " (via MCP")
-
-
 def delete_site_contact(op, entry):
-    if not (op.user.is_admin or _wrote(op.user, entry.created_by)):
-        raise Denied("Only the person who recorded it or a service administrator can delete this entry.")
+    if not followup.can_record(op.user):
+        raise Denied("Only a service administrator can delete follow-up entries.")
     site = entry.site
     followup.delete(op.s, op.actor, entry)
     return site

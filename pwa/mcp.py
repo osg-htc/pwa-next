@@ -454,16 +454,24 @@ def t_report(ctx, name, limit=25):
     if name == "follow_up_by_site":
         from . import followup, sites
         reg = sites.registry(ctx.s)
-        return {"report": name, "registry_read": reg.get("fetched"), "sites": [
-            {"site": g["site"], "status": followup.STATUSES.get(g["status"], "not contacted yet"),
-             "country": g["country"], "tier": g["tier"], "federation": g["federation"],
+        see = followup.can_see(ctx.user)    # the follow-up entries themselves: administrators only
+        groups = reports.follow_up(all_tasks, reg, contacts=followup.contacts_by_site(ctx.s) if see else None)
+        rows = [
+            {"site": g["site"], "country": g["country"], "tier": g["tier"], "federation": g["federation"],
              "ngi": g["ngi"], "experiments": g["experiments"], "how_to_reach": g["reach"], "gocdb_page": g["gocdb"],
-             "follow_up": [{"entry_id": c.id, "date": c.contacted.isoformat(), "status": c.status, "via": c.via,
-                            "reference": c.reference, "host": c.hostname, "note": c.note, "by": c.created_by}
-                           for c in g["contacts"][:5]],
              "hosts": [{"hostname": x["host"].hostname, "last_release": x["release"], "silent_days": x["silent_days"],
                         "ask": x["action_text"], "meshes": x["meshes"], "cric_entry": x["cric"]} for x in g["hosts"]]}
-            for g in reports.follow_up(all_tasks, reg, contacts=followup.contacts_by_site(ctx.s))[:limit]]}
+            for g in groups[:limit]]
+        if see:
+            for row, g in zip(rows, groups):
+                row["status"] = followup.STATUSES.get(g["status"], "not contacted yet")
+                row["follow_up"] = [{"entry_id": c.id, "date": c.contacted.isoformat(), "status": c.status,
+                                     "via": c.via, "reference": c.reference, "host": c.hostname, "note": c.note,
+                                     "by": c.created_by} for c in g["contacts"][:5]]
+        out = {"report": name, "registry_read": reg.get("fetched"), "sites": rows}
+        if not see:
+            out["note"] = "Follow-up entries (status, notes, references) are shown to service administrators only."
+        return out
     if name == "duplicate_measurements":
         return {"report": name, "rows": [{"type": o["type"], "pairs": o["pairs"], "same_settings": o["same_settings"],
                                           "tasks": ["%s / %s" % (x.mesh.slug, x.task.name) for x, _ in o["tasks"]]}
@@ -530,10 +538,10 @@ def t_history(ctx, limit=20, text=None):
     if text:
         like = "%" + text.replace("%", r"\%") + "%"
         q = q.filter(m.AuditLog.object_label.ilike(like, escape="\\") | m.AuditLog.actor.ilike(like, escape="\\"))
-    # Details of changes to accounts hold login identifiers: service administrators only.
+    # Details of changes to accounts (logins) and of follow-up with sites (notes, tickets): administrators only.
     return {"entries": [{"at": _iso(e.at), "who": e.actor, "action": e.action, "what": e.object_label,
                          "kind": e.object_type,
-                         "detail": e.detail if e.object_type != "user" or ctx.user.is_admin else None}
+                         "detail": e.detail if e.object_type not in ("user", "site") or ctx.user.is_admin else None}
                         for e in q.limit(limit)]}
 
 
@@ -1002,8 +1010,8 @@ def t_record_site_contact(ctx, site, status, via=None, reference=None, note=None
     meshes = {x.slug: x for x in ctx.s.query(m.Mesh)}
     if not followup.can_record(ctx.user, ctx.access, [meshes[sl] for x in (group or {}).get("hosts", [])
                                                        for sl in x["meshes"] if sl in meshes]):
-        raise ToolError("%s may not record follow-up for %s: that needs a service administrator or someone who "
-                        "can change one of its meshes." % (ctx.user.label, site_name))
+        raise ToolError("%s may not record follow-up for %s: only service administrators record follow-up "
+                        "with sites." % (ctx.user.label, site_name))
     try:
         entry = followup.record(ctx.s, ctx.actor, site_name, status, date, via, reference, note, host)
     except ValueError as e:
@@ -1326,14 +1334,14 @@ TOOLS = [
        "Record a step in following up with a site about its silent hosts (the follow_up_by_site "
        "report): status asked, replied, working, fixed, retired or no-reply; how (ticket, e-mail, "
        "meeting, chat, other); a ticket number or URL; a note; optionally one host; the date "
-       "(YYYY-MM-DD, default today).",
+       "(YYYY-MM-DD, default today). Service administrators only.",
        {"site": S, "status": {"type": "string", "enum": ["asked", "replied", "working", "fixed", "retired",
                                                          "no-reply"]},
         "via": {"type": "string", "enum": ["ticket", "e-mail", "meeting", "chat", "other"]},
         "reference": S, "note": S, "host": S, "date": S}, ["site", "status"]),
     _t("delete_site_contact", "Delete a follow-up entry", t_delete_site_contact,
-       "Delete one follow-up entry (its entry_id is in the follow_up_by_site report). Only whoever recorded it "
-       "or a service administrator may.", {"entry_id": INT}, ["entry_id"], destructive=True),
+       "Delete one follow-up entry (its entry_id is in the follow_up_by_site report). Service administrators "
+       "only.", {"entry_id": INT}, ["entry_id"], destructive=True),
 
     # -- access
     _t("grant_access", "Give access", t_grant_access,

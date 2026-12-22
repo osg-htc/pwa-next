@@ -64,16 +64,32 @@ def test_templates_import_csrf_field_with_context():
                 bad.append(t.name)
     assert bad == []
 
-def test_who_may_record_and_delete(app, db, as_user, give):
+def test_follow_up_entries_are_for_administrators(app, db, as_user, give):
     _silent(db)
-    alice, bob = as_user("alice"), as_user("bob")
+    admin, alice = as_user("admin"), as_user("alice")
+    give("alice", "editor", "mesh", app.ids["mesh"])          # a.example.org is in that mesh
     assert "Record a step" not in alice.get("/reports/follow-up").get_data(as_text=True)
     assert alice.post("/reports/follow-up/contacts", {"site": "Site A", "status": "asked"}).status_code == 403
-    give("alice", "editor", "mesh", app.ids["mesh"])          # a.example.org is in that mesh
-    assert alice.post("/reports/follow-up/contacts", {"site": "Site A", "status": "asked"}).status_code == 302
+    admin.post("/reports/follow-up/contacts", {"site": "Site A", "status": "asked", "via": "ticket",
+                                               "reference": "GGUS 999", "note": "secret plan"})
     entry = db.query(m.SiteContact).one()
-    assert bob.post("/reports/follow-up/contacts/%d/delete" % entry.id).status_code == 403
-    assert alice.post("/reports/follow-up/contacts/%d/delete" % entry.id).status_code == 302
+    # others see the site and its hosts, but none of the entries, statuses or who recorded them
+    page = alice.get("/reports/follow-up").get_data(as_text=True)
+    assert "a.example.org" in page and "GGUS 999" not in page and "secret plan" not in page
+    assert "Asked the site" not in page and "not contacted yet" not in page and "Ada Admin" not in page
+    rows = list(csv.DictReader(io.StringIO(alice.get("/reports/follow-up.csv").get_data(as_text=True))))
+    assert rows and "status" not in rows[0] and "reference" not in rows[0]
+    assert "GGUS 999" not in alice.get("/audit").get_data(as_text=True)
+    assert "GGUS 999" in admin.get("/audit").get_data(as_text=True)
+    srv = mcp.Server(app.extensions["pwa_session"], dict(app.config), "u:alice")
+    report = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                         "params": {"name": "report", "arguments": {"name": "follow_up_by_site"}}})["result"]
+    assert "GGUS 999" not in str(report) and "follow_up" not in report["structuredContent"]["sites"][0]
+    history = srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                          "params": {"name": "history", "arguments": {}}})["result"]
+    assert "GGUS 999" not in str(history)
+    assert alice.post("/reports/follow-up/contacts/%d/delete" % entry.id).status_code == 403
+    assert admin.post("/reports/follow-up/contacts/%d/delete" % entry.id).status_code == 302
     db.expire_all()
     assert db.query(m.SiteContact).count() == 0
     assert db.query(m.AuditLog).filter_by(action="delete-contact").count() == 1

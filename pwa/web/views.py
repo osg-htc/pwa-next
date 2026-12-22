@@ -1060,25 +1060,26 @@ def reports_page():
 def reports_follow_up():
     from .. import followup, sites
     reg = sites.registry(g.db)
-    groups = reports.follow_up(reports.tasks(g.db), reg, contacts=followup.contacts_by_site(g.db))
+    see = followup.can_see(g.user)          # the follow-up entries themselves: administrators only
+    groups = reports.follow_up(reports.tasks(g.db), reg, contacts=followup.contacts_by_site(g.db) if see else None)
     if request.path.endswith(".csv"):
         import csv
         import io
         buf = io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["site", "country", "tier", "federation", "ngi", "experiments", "how to reach", "gocdb page",
-                    "status", "last contacted", "contacted via", "reference",
-                    "host", "last release", "silent days", "action", "meshes", "cric entry", "matched by"])
+        w.writerow(["site", "country", "tier", "federation", "ngi", "experiments", "how to reach", "gocdb page"] +
+                   (["status", "last contacted", "contacted via", "reference"] if see else []) +
+                   ["host", "last release", "silent days", "action", "meshes", "cric entry", "matched by"])
         for grp in groups:
             last = grp["contacts"][0] if grp["contacts"] else None
             for x in grp["hosts"]:
                 w.writerow([grp["site"], grp["country"] or "", grp["tier"] or "", grp["federation"] or "",
                             grp["ngi"] or "", " ".join(grp["experiments"]), " | ".join(grp["reach"]),
-                            grp["gocdb"] or "",
-                            followup.STATUSES[last.status] if last else "not contacted yet",
-                            last.contacted.isoformat() if last else "", (last.via or "") if last else "",
-                            (last.reference or "") if last else "",
-                            x["host"].hostname, x["release"] or "",
+                            grp["gocdb"] or ""] +
+                           ([followup.STATUSES[last.status] if last else "not contacted yet",
+                             last.contacted.isoformat() if last else "", (last.via or "") if last else "",
+                             (last.reference or "") if last else ""] if see else []) +
+                           [x["host"].hostname, x["release"] or "",
                             "" if x["silent_days"] is None else x["silent_days"], x["action_text"],
                             " ".join(x["meshes"]), x["cric"] or "", x["matched"] or ""])
         return current_app.response_class(buf.getvalue(), mimetype="text/csv", headers={
@@ -1093,7 +1094,7 @@ def reports_follow_up():
                            hosts=sum(len(x["hosts"]) for x in groups),
                            actions=collections.Counter(x["action"] for grp in groups for x in grp["hosts"]),
                            action_text=reports.ACTIONS, statuses=followup.STATUSES, vias=followup.VIAS,
-                           states=states, today=datetime.date.today().isoformat())
+                           states=states, today=datetime.date.today().isoformat(), see_entries=see)
 
 
 @ui.route("/reports/follow-up/contacts", methods=["POST"])

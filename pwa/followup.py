@@ -32,9 +32,14 @@ def contacts_by_site(session):
     return out
 
 
-def can_record(user, access, meshes):
-    """Service administrators, and anyone who can change a mesh the site's silent hosts are in."""
-    return bool(user and (user.is_admin or any(access.can("edit", "mesh", x) for x in meshes)))
+def can_see(user):
+    """Follow-up entries (status, notes, references, who recorded them): service administrators only."""
+    return bool(user and user.active and user.is_admin)
+
+
+def can_record(user, access=None, meshes=()):
+    """Recording and deleting follow-up entries: service administrators only, like reading them."""
+    return can_see(user)
 
 
 def parse_date(text):
