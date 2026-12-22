@@ -97,9 +97,14 @@ def dashboard():
                ("archives", m.Archive), ("meshes", m.Mesh))}
     member_ids = {row[0] for row in db.query(m.group_members.c.host_id).distinct()}
     counts["hosts_in_use"] = len(member_ids)
-    stale = (db.query(m.Host).filter(m.Host.source == "lookup", m.Host.last_seen < stale_cutoff(),
-                                     m.Host.id.in_(member_ids)).order_by(m.Host.last_seen).all()
-             if member_ids else [])
+    # Quiet hosts that matter: those in enabled tasks, as on Reports and Follow-up (including hosts
+    # never seen at all).  Group members no enabled task uses are only counted, not listed.
+    silent, _ = reports.silent_hosts(reports.tasks(db))
+    stale = sorted(silent.values(), key=lambda h: (h.last_seen is not None, h.last_seen or datetime.datetime.min,
+                                                   h.hostname))
+    quiet_members = (db.query(m.Host.id).filter(m.Host.source == "lookup", m.Host.last_seen < stale_cutoff(),
+                                                m.Host.id.in_(member_ids)).count() if member_ids else 0)
+    quiet_unused = max(0, quiet_members - sum(1 for h in stale if h.last_seen is not None))
     problems = db.query(m.Publication).filter(or_(m.Publication.ok.is_(False),
                                                   m.Publication.message != "")).all()
     mesh_problems = []
@@ -125,7 +130,8 @@ def dashboard():
     links = [{"match": x, "absorb": authz.describe_account(db, x.absorb, held)}
              for x in links] if g.user.is_admin else []
     last = db.query(func.max(m.Publication.published)).scalar()
-    return render_template("dashboard.html", counts=counts, stale=stale, mesh_problems=mesh_problems,
+    return render_template("dashboard.html", counts=counts, stale=stale, quiet_unused=quiet_unused,
+                           mesh_problems=mesh_problems,
                            host_problem_count=len(problems) - len(mesh_problems),
                            esmond_use=[(a, u) for a, u in esmond_use if u["meshes"] or u["hosts"]],
                            unused=unused, placeholders=placeholders,

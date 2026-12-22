@@ -49,8 +49,9 @@
     {% endfor %}
     {% if host_problem_count %}<li><span class="pill warn">per-host feeds</span> {{ host_problem_count }} per-host feed(s) are missing the withheld task(s) above.</li>{% endif %}
     {% if stale %}
-    <li><span class="pill warn">hosts gone quiet</span> {{ stale|length }} host(s) in host groups have not been listed by the Lookup Service for over {{ stale_days }} days:
-      {% for h in stale[:12] %}<a href="{{ url_for('ui.host', ident=h.id) }}">{{ h.hostname }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if stale|length > 12 %} … <a href="{{ url_for('ui.hosts', show='stale') }}">all {{ stale|length }}</a>{% endif %}</li>
+    <li><span class="pill warn">hosts gone quiet</span> {{ stale|length }} host(s) in enabled tasks have not been listed by the Lookup Service for over {{ stale_days }} days, or ever:
+      {% for h in stale[:12] %}<a href="{{ url_for('ui.host', ident=h.id) }}">{{ h.hostname }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if stale|length > 12 %} … <a href="{{ url_for('ui.reports_follow_up') }}">all {{ stale|length }}, by site</a>{% endif %}
+      {% if quiet_unused %}<br><span class="quiet">Also quiet: {{ quiet_unused }} host(s) in groups that no enabled task uses (<a href="{{ url_for('ui.hosts', show='stale') }}">every quiet host in a group</a>).</span>{% endif %}</li>
     {% endif %}
     {% for a, u in esmond_use %}
     <li><span class="pill warn">esmond</span> Archive <a href="{{ url_for('ui.archive', ident=a.id) }}">{{ a.name }}</a> uses the esmond archiver, which pScheduler 5.3 is expected to reject. Used by {{ u.meshes|length }} mesh(es) and {{ u.hosts|length }} host(s).</li>
