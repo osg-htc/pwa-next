@@ -1,5 +1,5 @@
 Name:           pwa-next
-Version:        0.2.16
+Version:        0.2.17
 Release:        1%{?dist}
 Summary:        Web administration for perfSONAR pSConfig meshes
 
@@ -82,6 +82,12 @@ exit 0
 %dir %attr(0755,pwa,pwa) %{_sharedstatedir}/pwa/pub
 
 %changelog
+* Mon Dec 21 2026 Shawn McKee - 0.2.17-1
+- Follow-up with sites: statuses, entries, notes and references are seen,
+  recorded and deleted by service administrators only (page, CSV, MCP report
+  and tools, History details); others still see sites, silent hosts and how
+  to reach them (#23).
+
 * Mon Dec 21 2026 Shawn McKee - 0.2.16-1
 - "Publish everything again now" and the MCP republish tool need a service
   administrator or someone holding any grant; others no longer see the
